@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Standalone multi-file comparison window (`openWindow(id: "compare", value: CompareRequest)`).
 struct CompareWindow: View {
+    @Environment(\.dismiss) private var dismiss
     let request: CompareRequest
     @State private var model: CompareViewModel
     @State private var findToken = 0
@@ -151,6 +152,11 @@ struct CompareWindow: View {
                         .textFieldStyle(.plain)
                         .appFont(.control)
                         .focused($filterFocused)
+                        .onKeyPress(.escape) {
+                            if model.filterText.isEmpty { dismiss() }
+                            else { model.filterText = "" }
+                            return .handled
+                        }
                     if !model.filterText.isEmpty {
                         Button { model.filterText = "" } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)

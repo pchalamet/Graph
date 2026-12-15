@@ -140,5 +140,6 @@ struct RemoteLogSheet: View {
         }
         .padding(Spacing.huge + Spacing.xs)
         .frame(width: 620)
+        .escapeToClose { dismiss() }
     }
 }

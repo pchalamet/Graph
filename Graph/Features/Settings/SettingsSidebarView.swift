@@ -66,7 +66,10 @@ struct SettingsSidebarView: View {
                     }
                 }
                 .onMoveCommand(perform: moveSelection)
-                .onExitCommand { query = "" }
+                .onExitCommand {
+                    if query.isEmpty { SettingsWindowController.shared.close() }
+                    else { query = "" }
+                }
 
             if isSearching {
                 Button {

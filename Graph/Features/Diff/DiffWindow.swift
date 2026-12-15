@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Root of the standalone diff window (`openWindow(id: "diff", value: DiffWindowRequest)`).
 struct DiffWindow: View {
+    @Environment(\.dismiss) private var dismiss
     let request: DiffWindowRequest
     @State private var model: DiffViewModel
     @State private var showHistory = true
@@ -58,7 +59,7 @@ struct DiffWindow: View {
                 }
             }
             .inspector(isPresented: $showHistory) {
-                FileHistoryPanel(model: model, focusFilterToken: focusFilterToken)
+                FileHistoryPanel(model: model, focusFilterToken: focusFilterToken) { dismiss() }
                     .inspectorColumnWidth(min: 260, ideal: 300, max: 440)
             }
             .focusedSceneValue(\.diffWindowActions, DiffWindowCommandActions(

@@ -4,6 +4,7 @@ import SwiftUI
 struct FileHistoryPanel: View {
     let model: DiffViewModel
     var focusFilterToken: Int = 0
+    let closeWindow: () -> Void
     @State private var commits: [Commit] = []
     @State private var loading = false
     @State private var error: String?
@@ -66,7 +67,7 @@ struct FileHistoryPanel: View {
                     .focused($filterFocused)
                     .onKeyPress(.escape) {
                         if !filter.isEmpty { filter = "" }
-                        else { filterFocused = false }
+                        else { closeWindow() }
                         return .handled
                     }
                 if !filter.isEmpty {
