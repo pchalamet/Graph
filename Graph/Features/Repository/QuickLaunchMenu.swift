@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Left-side toolbar menu for opening the repository in Finder, Terminal,
-/// installed code editors (VS Code, Cursor, etc.), or any chosen application.
+/// Left-side toolbar menu for opening the repository in Finder, the selected terminal, or an installed editor.
 struct QuickLaunchToolbar: ToolbarContent {
     @Bindable var store: RepositoryStore
     @State private var launcher = QuickLaunchStore.shared
@@ -10,6 +9,7 @@ struct QuickLaunchToolbar: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             let lastApp = launcher.lastApp
+            let terminal = launcher.preferredTerminal
             Menu {
                 Button {
                     launcher.openInFinder(store.repo.url)
@@ -17,11 +17,9 @@ struct QuickLaunchToolbar: ToolbarContent {
                     Label("Open in Finder", systemImage: "folder")
                 }
 
-                if !launcher.terminals.isEmpty {
+                if let terminal {
                     Divider()
-                    ForEach(launcher.terminals) { app in
-                        appMenuButton(app)
-                    }
+                    appMenuButton(terminal)
                 }
 
                 if !launcher.editors.isEmpty {
@@ -31,27 +29,7 @@ struct QuickLaunchToolbar: ToolbarContent {
                     }
                 }
 
-                if !launcher.customApps.isEmpty {
-                    Divider()
-                    ForEach(launcher.customApps) { app in
-                        appMenuButton(app)
-                    }
-                    Menu("Remove Custom App") {
-                        ForEach(launcher.customApps) { app in
-                            Button(app.name) {
-                                launcher.removeCustomApp(app)
-                            }
-                        }
-                    }
-                }
-
                 Divider()
-
-                Button {
-                    chooseAndOpenOtherApp()
-                } label: {
-                    Label("Other App…", systemImage: "plus.app")
-                }
 
                 Button {
                     copyRepoPath()
@@ -63,6 +41,8 @@ struct QuickLaunchToolbar: ToolbarContent {
             } primaryAction: {
                 if let lastApp { launch(lastApp) } else { launcher.openInFinder(store.repo.url) }
             }
+            // macOS can retain a split button's menu after updating its icon.
+            .id(terminal?.id)
             .help("Open in \(lastApp?.name ?? "Finder"). Click the arrow for other apps.")
             .pointingHandCursor()
         }
@@ -89,12 +69,6 @@ struct QuickLaunchToolbar: ToolbarContent {
                 store.toast = Toast(kind: .error, message: "Could not open \(app.name): \(error.localizedDescription)")
             }
         }
-    }
-
-    private func chooseAndOpenOtherApp() {
-        guard let appURL = launcher.chooseCustomApp(for: store.name) else { return }
-        let app = launcher.addCustomApp(url: appURL)
-        launch(app)
     }
 
     private func copyRepoPath() {

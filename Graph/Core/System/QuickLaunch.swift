@@ -149,9 +149,11 @@ final class QuickLaunchStore {
         refreshInstalledApps()
     }
 
-    /// The app the toolbar's Open button launches: the last one used while it is installed, else `nil` for Finder.
+    /// Repeat the last toolbar choice, following Settings when the terminal changes.
     var lastApp: QuickLaunchApp? {
-        (terminals + editors + customApps).first { $0.id == lastTargetID }
+        guard let lastTargetID else { return nil }
+        if terminalChoices.contains(where: { $0.id == lastTargetID }) { return preferredTerminal }
+        return editors.first { $0.id == lastTargetID }
     }
 
     /// Remembers what the toolbar's Open button repeats. `nil` is Finder.
@@ -164,21 +166,28 @@ final class QuickLaunchStore {
         }
     }
 
-    var preferredTerminal: QuickLaunchApp? {
-        if let preferredTerminalPath,
-           let match = terminals.first(where: { $0.id == preferredTerminalPath }) {
-            return match
-        }
-        return terminals.first
+    var terminalChoices: [QuickLaunchApp] { terminals + customApps }
+
+    func setPreferredTerminal(_ app: QuickLaunchApp) {
+        preferredTerminalPath = app.id
+        defaults.set(app.id, forKey: Keys.preferredTerminalPath)
     }
 
-    /// The terminal Control-` opens: the one fixed in Settings while it is installed, else the last terminal used.
-    var shortcutTerminal: QuickLaunchApp? {
-        if let shortcutTerminalPath,
-           let match = terminals.first(where: { $0.id == shortcutTerminalPath }) {
+    var preferredTerminal: QuickLaunchApp? {
+        if let preferredTerminalPath,
+           let match = terminalChoices.first(where: { $0.id == preferredTerminalPath }) {
             return match
         }
-        return preferredTerminal
+        return terminalChoices.first
+    }
+
+    var fixedShortcutTerminal: QuickLaunchApp? {
+        guard let shortcutTerminalPath else { return nil }
+        return terminalChoices.first { $0.id == shortcutTerminalPath }
+    }
+
+    var shortcutTerminal: QuickLaunchApp? {
+        fixedShortcutTerminal ?? preferredTerminal
     }
 
     /// Fixes the terminal Control-` opens, or passes `nil` to follow the last terminal used.
@@ -336,6 +345,12 @@ final class QuickLaunchStore {
         paths.removeAll { URL(fileURLWithPath: $0).standardizedFileURL.path == app.id }
         defaults.set(paths, forKey: Keys.customAppPaths)
 
+        if preferredTerminalPath == app.id {
+            preferredTerminalPath = nil
+            defaults.removeObject(forKey: Keys.preferredTerminalPath)
+        }
+        if shortcutTerminalPath == app.id { setShortcutTerminal(nil) }
+        if lastTargetID == app.id { noteLastTarget(nil) }
         if preferredEditorPath == app.id {
             preferredEditorPath = nil
             defaults.removeObject(forKey: Keys.preferredEditorPath)
@@ -347,8 +362,9 @@ final class QuickLaunchStore {
     func noteLaunched(_ app: QuickLaunchApp) {
         switch app.category {
         case .terminal:
-            preferredTerminalPath = app.id
-            defaults.set(app.id, forKey: Keys.preferredTerminalPath)
+            setPreferredTerminal(app)
+        case .custom where app.id == preferredTerminal?.id || app.id == shortcutTerminalPath:
+            setPreferredTerminal(app)
         case .editor, .custom:
             preferredEditorPath = app.id
             defaults.set(app.id, forKey: Keys.preferredEditorPath)

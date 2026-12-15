@@ -58,12 +58,14 @@ struct RepositoryCommands: Commands {
                 Button("Finder") {
                     if let store { launcher.openInFinder(store.repo.url) }
                 }
-                if let terminal = launcher.preferredTerminal {
+                let terminal = launcher.preferredTerminal
+                if let terminal {
                     Button(terminal.name) { launch(terminal) }
                 }
-                if !launcher.editorAndCustomApps.isEmpty {
+                let otherApps = launcher.editorAndCustomApps.filter { $0.id != terminal?.id }
+                if !otherApps.isEmpty {
                     Divider()
-                    ForEach(launcher.editorAndCustomApps) { app in
+                    ForEach(otherApps) { app in
                         Button(app.name) { launch(app) }
                     }
                 }

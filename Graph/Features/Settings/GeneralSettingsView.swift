@@ -236,22 +236,18 @@ struct GeneralSettingsView: View {
     private var openIn: some View {
         Section("Open In") {
             if let preferred = launcher.preferredTerminal {
-                Picker(selection: Binding(get: { preferred.id }, set: { id in
-                    if let app = launcher.terminals.first(where: { $0.id == id }) { launcher.noteLaunched(app) }
-                })) {
-                    ForEach(launcher.terminals) { app in
-                        Text(app.name).tag(app.id)
+                Picker(selection: Binding(get: { preferred }, set: launcher.setPreferredTerminal)) {
+                    ForEach(launcher.terminalChoices) { app in
+                        Text(app.name).tag(app)
                     }
                 } label: {
-                    SettingLabel("Terminal", detail: "Listed under Repository › Open In. Follows the last terminal you used.")
+                    SettingLabel("Terminal", detail: "Shown in the toolbar and Repository › Open In. Follows the last terminal you used.")
                 }
-                Picker(selection: Binding(get: { launcher.shortcutTerminalPath ?? "" }, set: { id in
-                    launcher.setShortcutTerminal(launcher.terminals.first(where: { $0.id == id }))
-                })) {
-                    Text("Last Used (\(preferred.name))").tag("")
+                Picker(selection: Binding(get: { launcher.fixedShortcutTerminal }, set: launcher.setShortcutTerminal)) {
+                    Text("Last Used (\(preferred.name))").tag(nil as QuickLaunchApp?)
                     Divider()
-                    ForEach(launcher.terminals) { app in
-                        Text(app.name).tag(app.id)
+                    ForEach(launcher.terminalChoices) { app in
+                        Text(app.name).tag(Optional(app))
                     }
                 } label: {
                     SettingLabel("Control-` opens", detail: "The terminal Repository › Open in Terminal uses. Last Used follows the terminal above.")
@@ -268,7 +264,7 @@ struct GeneralSettingsView: View {
                 }
             }
             HStack {
-                SettingLabel("Your own apps", detail: "Common terminals and editors are found for you. Add any other app here.")
+                SettingLabel("Your own apps", detail: "Add an app here to make it available in both terminal menus.")
                 Spacer(minLength: Spacing.m)
                 Button("Add App…") {
                     if let url = launcher.chooseCustomApp(for: "repositories") { launcher.addCustomApp(url: url) }

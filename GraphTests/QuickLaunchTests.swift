@@ -76,6 +76,46 @@ final class QuickLaunchTests: XCTestCase {
         XCTAssertNil(reloaded.preferredEditor)
     }
 
+    func testCustomTerminalChoicesPersistAndFallBackOnRemoval() {
+        let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+        func makeStore() -> QuickLaunchStore {
+            QuickLaunchStore(
+                defaults: defaults,
+                resolveBundleID: { $0 == "com.apple.Terminal" ? terminal : nil },
+                fileExists: { _ in true }
+            )
+        }
+
+        let store = makeStore()
+        let editor = store.addCustomApp(url: URL(fileURLWithPath: "/Applications/My Editor.app"))
+        let ttyrex = store.addCustomApp(url: URL(fileURLWithPath: "/Applications/Ttyrex.app"))
+        XCTAssertEqual(store.terminalChoices.map(\.id), [terminal.path, editor.id, ttyrex.id])
+        store.noteLaunched(editor)
+        store.noteLastTarget(store.terminals.first)
+        store.setPreferredTerminal(ttyrex)
+        XCTAssertEqual(store.lastApp, ttyrex)
+        XCTAssertEqual(store.shortcutTerminal, ttyrex)
+        store.noteLaunched(ttyrex)
+        XCTAssertEqual(store.preferredEditor, editor)
+        store.setShortcutTerminal(store.terminals.first)
+
+        let reloaded = makeStore()
+        XCTAssertEqual(reloaded.preferredTerminal, ttyrex)
+        XCTAssertEqual(reloaded.shortcutTerminal?.id, terminal.path)
+        reloaded.setShortcutTerminal(ttyrex)
+        reloaded.setPreferredTerminal(reloaded.terminals[0])
+        XCTAssertEqual(makeStore().shortcutTerminal, ttyrex)
+        XCTAssertEqual(reloaded.lastApp?.id, terminal.path)
+        reloaded.setPreferredTerminal(ttyrex)
+        reloaded.removeCustomApp(ttyrex)
+
+        let removed = makeStore()
+        XCTAssertNil(removed.preferredTerminalPath)
+        XCTAssertNil(removed.shortcutTerminalPath)
+        XCTAssertEqual(removed.preferredTerminal?.id, terminal.path)
+        XCTAssertEqual(removed.shortcutTerminal, removed.preferredTerminal)
+    }
+
     func testAddingKnownAppAsCustomDoesNotDuplicate() {
         let vscodeURL = URL(fileURLWithPath: "/Applications/Visual Studio Code.app")
         let map = ["com.microsoft.VSCode": vscodeURL]
