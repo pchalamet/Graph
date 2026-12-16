@@ -4,6 +4,12 @@ Graph bundles the following open-source components (the tree-sitter ones for syn
 
 Additional checksum-pinned grammar packages and their complete notices are listed in [GRAMMAR_LICENSES.md](GRAMMAR_LICENSES.md). The app includes both catalogues.
 
+## Local Git reads
+
+Graph uses the CGitKit product of [GitKit 2.22.0](https://github.com/Cocoanetics/GitKit/tree/2.22.0)
+([MIT license](licenses/GitKit.txt)). It builds [libgit2 1.9.4](https://github.com/libgit2/libgit2/tree/v1.9.4)
+([GPLv2 with linking exception and bundled notices](licenses/libgit2.txt)).
+
 ## tree-sitter
 
 ```

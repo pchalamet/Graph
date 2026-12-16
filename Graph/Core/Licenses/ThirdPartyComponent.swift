@@ -4,7 +4,7 @@ import Foundation
 struct ThirdPartyComponent: Identifiable, Equatable {
     /// What Graph needs it for; the Licenses pane groups by this.
     enum Purpose: CaseIterable {
-        case syntaxHighlighting, updates
+        case git, syntaxHighlighting, updates
     }
 
     let name: String
@@ -23,6 +23,14 @@ extension ThirdPartyComponent {
     /// Everything bundled with the app. Update it together with `Package.resolved`, `Vendor/` and
     /// `docs/THIRD_PARTY_LICENSES.md`; the tests compare them.
     static let all: [ThirdPartyComponent] = [
+        ThirdPartyComponent(name: "GitKit", version: "2.22.0", license: "MIT",
+                            summary: "Builds libgit2 from source for Swift.", purpose: .git,
+                            url: URL(string: "https://github.com/Cocoanetics/GitKit")!,
+                            licenseText: LicenseText.bundled("GitKit")),
+        ThirdPartyComponent(name: "libgit2", version: "1.9.4", license: "GPLv2 with linking exception",
+                            summary: "Reads local Git objects and the index.", purpose: .git,
+                            url: URL(string: "https://github.com/libgit2/libgit2")!,
+                            licenseText: LicenseText.bundled("libgit2")),
         ThirdPartyComponent(name: "tree-sitter", version: "0.25.10", license: "MIT",
                             summary: "The parser behind syntax highlighting.", purpose: .syntaxHighlighting,
                             url: URL(string: "https://github.com/tree-sitter/tree-sitter")!,

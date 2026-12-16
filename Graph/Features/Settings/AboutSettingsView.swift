@@ -324,6 +324,7 @@ private extension View {
 private extension ThirdPartyComponent.Purpose {
     var title: String {
         switch self {
+        case .git: "Local Git Reads"
         case .syntaxHighlighting: "Syntax Highlighting"
         case .updates: "Updates"
         }

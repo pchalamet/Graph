@@ -7,6 +7,7 @@ final class ThirdPartyComponentsTests: XCTestCase {
 
     /// `Package.resolved` identity → name in the catalogue.
     private let packages = [
+        "GitKit": "GitKit",
         "Sparkle": "Sparkle",
         "SwiftTreeSitter": "SwiftTreeSitter",
         "TreeSitter": "tree-sitter",
@@ -64,10 +65,12 @@ final class ThirdPartyComponentsTests: XCTestCase {
     }
 
     func testEveryLicenseTextIsAlsoInTheDocument() throws {
-        let document = try ["docs/THIRD_PARTY_LICENSES.md", "docs/GRAMMAR_LICENSES.md"].map {
+        let document = try ["docs/THIRD_PARTY_LICENSES.md", "docs/GRAMMAR_LICENSES.md",
+                            "docs/licenses/GitKit.txt", "docs/licenses/libgit2.txt"].map {
             normalized(try String(contentsOf: root.appendingPathComponent($0), encoding: .utf8))
         }.joined(separator: " ")
         for component in ThirdPartyComponent.all {
+            XCTAssertFalse(component.licenseText.isEmpty, component.name)
             XCTAssertTrue(document.contains(normalized(component.licenseText)), component.name)
         }
     }

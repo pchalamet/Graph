@@ -36,7 +36,7 @@ A dense, native Git client built for multi-lane commit graphs at 120 Hz, instant
 
 Graph is a native macOS Git client designed to feel like part of macOS—never Electron, never a wrapped webview. It opens dense repositories immediately, draws multi-lane commit histories smoothly at 120 Hz, and keeps staging, diffing, merging, and rebasing right under your fingers.
 
-There is no sandbox, no bundled Git clone, and no duplicate config. Graph invokes your system `git` directly so your SSH agent, commit signing keys, Git hooks, and credential helpers work out of the box.
+Graph uses libgit2 for local HEAD, single-commit and file preview reads. It falls back to system `git` for unsupported revisions and missing objects. History walks, status, writes and network operations still use system `git`, preserving your SSH agent, signing keys, hooks and credential helpers.
 
 ## Features
 

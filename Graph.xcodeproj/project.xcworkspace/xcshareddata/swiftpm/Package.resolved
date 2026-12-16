@@ -2,6 +2,15 @@
   "object": {
     "pins": [
       {
+        "package": "GitKit",
+        "repositoryURL": "https://github.com/Cocoanetics/GitKit",
+        "state": {
+          "branch": null,
+          "revision": "f625dd0c791cf9c81b7bfb53642f044638813ef5",
+          "version": "2.22.0"
+        }
+      },
+      {
         "package": "Sparkle",
         "repositoryURL": "https://github.com/sparkle-project/Sparkle",
         "state": {

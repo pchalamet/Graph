@@ -1,7 +1,15 @@
+import Foundation
+
 // The licence texts of `ThirdPartyComponent.all`, verbatim from each project. `docs/THIRD_PARTY_LICENSES.md`
 // carries the same texts; `ThirdPartyComponentsTests` checks that.
 
 enum LicenseText {
+    static func bundled(_ name: String) -> String {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        return text
+    }
+
     static let treeSitter = #"""
 The MIT License (MIT)
 

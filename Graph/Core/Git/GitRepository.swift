@@ -1,9 +1,10 @@
 import Foundation
 
-/// High-level async API on top of the git CLI. Stateless apart from the path; safe to use from any task.
+/// Async Git API with libgit2 fast paths for local reads. Stateless apart from the path; safe to use from any task.
 struct GitRepository: Sendable {
     let url: URL
     private let git: GitRunner
+    private var local: LocalGitReader { LocalGitReader(directory: url) }
 
     var name: String { url.lastPathComponent }
 
@@ -359,7 +360,9 @@ struct GitRepository: Sendable {
     }
 
     func commit(_ sha: String) async throws -> Commit? {
-        try await log(limit: 1, all: false, ref: sha).first
+        try Task.checkCancellation()
+        if let commit = local.commit(sha) { return commit }
+        return try await log(limit: 1, all: false, ref: sha).first
     }
 
     /// Files changed by a commit (relative to its first parent; root commits vs empty tree).
@@ -614,6 +617,8 @@ struct GitRepository: Sendable {
     }
 
     func headSHA() async throws -> String? {
+        try Task.checkCancellation()
+        if let sha = local.headSHA() { return sha }
         let s = try await git.run(["rev-parse", "HEAD"], allowedExitCodes: [0, 128]).trimmingCharacters(in: .whitespacesAndNewlines)
         return s.count == 40 ? s : nil
     }
@@ -849,6 +854,10 @@ struct GitRepository: Sendable {
             let data = (try? Data(contentsOf: url.appendingPathComponent(path))) ?? Data()
             return String(decoding: data, as: UTF8.self)
         }
+        try Task.checkCancellation()
+        if case .bytes(let data) = local.blob(path: path, revision: revision, maxBytes: .max) {
+            return String(decoding: data, as: UTF8.self)
+        }
         let spec = revision.hasPrefix(":") ? "\(revision)\(path)" : "\(revision):\(path)"
         return try await git.run(["show", spec], allowedExitCodes: [0, 128])
     }
@@ -877,28 +886,29 @@ struct GitRepository: Sendable {
             )
         }
 
-        let spec = revision.hasPrefix(":") ? "\(revision)\(path)" : "\(revision):\(path)"
-        let meta = try await git.run(
-            ["cat-file", "--batch-check=%(objecttype) %(objectsize)"],
-            stdin: spec + "\n",
-            allowedExitCodes: [0, 1, 128]
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let parts = meta.split(separator: " ")
-        guard parts.count == 2, parts[0] == "blob", let size = Int64(parts[1]) else {
-            return .missing
+        try Task.checkCancellation()
+        let blob: LocalGitReader.Blob
+        if let result = local.blob(path: path, revision: revision, maxBytes: maxBytes) {
+            blob = result
+        } else {
+            let spec = revision.hasPrefix(":") ? "\(revision)\(path)" : "\(revision):\(path)"
+            let meta = try await git.run(
+                ["cat-file", "--batch-check=%(objecttype) %(objectsize)"],
+                stdin: spec + "\n",
+                allowedExitCodes: [0, 1, 128]
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            let parts = meta.split(separator: " ")
+            guard parts.count == 2, parts[0] == "blob", let size = Int64(parts[1]) else { return .missing }
+            blob = size > maxBytes ? .tooLarge(size) : .bytes(try await git.runData(["show", spec], allowedExitCodes: [0, 128]))
         }
-        if size > maxBytes {
+        try Task.checkCancellation()
+        switch blob {
+        case .tooLarge(let size):
             return BinarySideData(exists: true, byteSize: size, sha256: nil, isTooLargeForPreview: true, data: nil)
+        case .bytes(let data):
+            return BinarySideData(exists: true, byteSize: Int64(data.count), sha256: BinarySideData.sha256Hex(of: data),
+                                  isTooLargeForPreview: false, data: data)
         }
-        let data = try await git.runData(["show", spec], allowedExitCodes: [0, 128])
-        return BinarySideData(
-            exists: true,
-            byteSize: Int64(data.count),
-            sha256: BinarySideData.sha256Hex(of: data),
-            isTooLargeForPreview: false,
-            data: data
-        )
     }
 
     /// Commits that touched a path (follows renames).
