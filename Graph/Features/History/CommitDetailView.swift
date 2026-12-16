@@ -13,7 +13,6 @@ struct CommitDetailView: View {
     @State private var filesError: String?
     @State private var copied = false
     @State private var hoveredFile: String?
-    @AppStorage(CommitInspectorStyle.storageKey) private var inspectorStyleRaw = CommitInspectorStyle.rightPanel.rawValue
 
     private var badges: [RefBadge] { RefBadge.make(from: commit.refs, isHead: commit.id == store.headSHA) }
     private var totalAdditions: Int { files.reduce(0) { $0 + $1.additions } }
@@ -51,20 +50,11 @@ struct CommitDetailView: View {
                         .appFont(.detail).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 6) {
-                    Button { inspectorStyleRaw = CommitInspectorStyle.bottomPanel.rawValue } label: {
-                        Image(systemName: CommitInspectorStyle.bottomPanel.symbol)
-                            .foregroundStyle(.tertiary)
-                            .appFont(.control)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Switch to Bottom Panel")
-                    Button { store.showCommitInspector = false } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary).appFont(.heading)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Close Inspector (⇧⌘B)")
+                Button { store.showCommitInspector = false } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary).appFont(.heading)
                 }
+                .buttonStyle(.plain)
+                .help("Close Inspector (⇧⌘B)")
             }
 
             Divider().opacity(0.5)

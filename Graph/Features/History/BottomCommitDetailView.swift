@@ -14,7 +14,6 @@ struct CommitPanelCallbacks {
     let onSelectParent: (String) -> Void
     let browser: CommitBrowser?
     let onToggleFilesViewMode: () -> Void
-    let onSwitchToRightPanel: () -> Void
 }
 
 /// Commit details below the independently scrolling history table.
@@ -56,7 +55,6 @@ final class BottomCommitDetailView: NSView {
     private let actionCapsule = FlippedContainerView()
     private let copyButton: RowControlButton
     private let viewModeButton: RowControlButton
-    private let rightPanelButton: RowControlButton
     private let closeButton: RowControlButton
 
     private let filesWell = SubtleInsetWellView()
@@ -76,7 +74,6 @@ final class BottomCommitDetailView: NSView {
         copyButton = RowControlButton(title: "", symbol: "doc.on.doc", font: iconFont, symbolWeight: .regular, color: .tertiaryLabelColor)
         snapshotButton = RowControlButton(title: "", symbol: "folder", font: iconFont, symbolWeight: .regular, color: .tertiaryLabelColor)
         viewModeButton = RowControlButton(title: "", symbol: CommitFilesViewMode.tree.symbol, font: iconFont, symbolWeight: .regular, color: .tertiaryLabelColor)
-        rightPanelButton = RowControlButton(title: "", symbol: "sidebar.right", font: iconFont, symbolWeight: .regular, color: .tertiaryLabelColor)
         closeButton = RowControlButton(title: "", symbol: "xmark.circle.fill", font: closeFont, symbolWeight: .regular, color: .tertiaryLabelColor)
 
         super.init(frame: frameRect)
@@ -137,7 +134,7 @@ final class BottomCommitDetailView: NSView {
 
         // Floating Liquid Glass action capsule
         rightContainer.addSubview(actionCapsule)
-        for btn in [copyButton, viewModeButton, snapshotButton, rightPanelButton, closeButton] {
+        for btn in [copyButton, viewModeButton, snapshotButton, closeButton] {
             btn.hoverColor = .labelColor
             btn.target = self
             actionCapsule.addSubview(btn)
@@ -148,9 +145,6 @@ final class BottomCommitDetailView: NSView {
         snapshotButton.action = #selector(toggleSnapshot)
         viewModeButton.action = #selector(handleToggleViewMode)
         viewModeButton.toolTip = "Toggle Tree / List View"
-
-        rightPanelButton.action = #selector(handleSwitchToRightPanel)
-        rightPanelButton.toolTip = "Switch to Right Panel"
 
         closeButton.action = #selector(handleClose)
         closeButton.toolTip = "Close Commit Details (Esc)"
@@ -415,7 +409,7 @@ final class BottomCommitDetailView: NSView {
         // Right pane header: title + stats on left, floating Liquid Glass action capsule on right.
         let topPad: CGFloat = 8
         let rightHeaderH = Self.rightHeaderHeight
-        let capsuleButtons = [copyButton, viewModeButton, snapshotButton, rightPanelButton, closeButton].filter { !$0.isHidden }
+        let capsuleButtons = [copyButton, viewModeButton, snapshotButton, closeButton].filter { !$0.isHidden }
         let btnW: CGFloat = 22
         let btnH: CGFloat = 22
         let capsulePadX: CGFloat = 0
@@ -515,10 +509,6 @@ final class BottomCommitDetailView: NSView {
 
     @objc private func handleToggleViewMode() {
         callbacks?.onToggleFilesViewMode()
-    }
-
-    @objc private func handleSwitchToRightPanel() {
-        callbacks?.onSwitchToRightPanel()
     }
 
     private func handleFileRowClick(_ row: Int) {

@@ -555,7 +555,7 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         let callbacks = CommitPanelCallbacks(
             onClose: {}, onCopySHA: { _ in }, onSelectParent: { _ in },
             browser: CommitBrowser(store: RepositoryStore(repo: temp.repo)),
-            onToggleFilesViewMode: {}, onSwitchToRightPanel: {}
+            onToggleFilesViewMode: {}
         )
         panel.configure(row: history.rows[0],
                         columns: ColumnLayout(showGraph: true, graphWidth: 70, showDate: true, showAuthor: true),
@@ -610,7 +610,7 @@ final class CommitGraphVirtualizationTests: XCTestCase {
                         columns: ColumnLayout(showGraph: true, graphWidth: 70, showDate: true, showAuthor: true),
                         filesState: .loaded([file]), filesViewMode: .tree,
                         callbacks: CommitPanelCallbacks(onClose: {}, onCopySHA: { _ in }, onSelectParent: { _ in },
-                                                       browser: CommitBrowser(store: store), onToggleFilesViewMode: {}, onSwitchToRightPanel: {}))
+                                                       browser: CommitBrowser(store: store), onToggleFilesViewMode: {}))
         window.orderBack(nil)
         panel.layoutSubtreeIfNeeded()
         let table = try XCTUnwrap(findView(ofType: InlineCommitFilesTableView.self, in: panel))

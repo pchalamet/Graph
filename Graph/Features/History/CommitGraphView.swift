@@ -734,9 +734,6 @@ struct CommitGraphView: View {
             onToggleFilesViewMode: {
                 filesViewModeRaw = filesViewMode.toggled.rawValue
             },
-            onSwitchToRightPanel: {
-                inspectorStyleRaw = CommitInspectorStyle.rightPanel.rawValue
-            },
             cachedCommitFiles: { sha in
                 store.cachedCommitFiles(for: sha)
             },

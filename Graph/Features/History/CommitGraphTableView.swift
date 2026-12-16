@@ -200,7 +200,6 @@ struct CommitGraphTableActions {
     let onSelectParent: (String) -> Void
     let browser: CommitBrowser?
     let onToggleFilesViewMode: () -> Void
-    let onSwitchToRightPanel: () -> Void
     let cachedCommitFiles: (String) -> [CommitFile]?
     let loadCommitFiles: (String) async throws -> [CommitFile]
     /// The repository state a drag is judged against; nil turns drag and drop off.
@@ -241,7 +240,6 @@ struct CommitGraphTableActions {
         onSelectParent: @escaping (String) -> Void = { _ in },
         browser: CommitBrowser? = nil,
         onToggleFilesViewMode: @escaping () -> Void = {},
-        onSwitchToRightPanel: @escaping () -> Void = {},
         cachedCommitFiles: @escaping (String) -> [CommitFile]? = { _ in nil },
         loadCommitFiles: @escaping (String) async throws -> [CommitFile] = { _ in [] },
         dropContext: @escaping () -> GraphDropContext? = { nil },
@@ -283,7 +281,6 @@ struct CommitGraphTableActions {
         self.onSelectParent = onSelectParent
         self.browser = browser
         self.onToggleFilesViewMode = onToggleFilesViewMode
-        self.onSwitchToRightPanel = onSwitchToRightPanel
         self.cachedCommitFiles = cachedCommitFiles
         self.loadCommitFiles = loadCommitFiles
     }
@@ -695,8 +692,7 @@ struct CommitGraphTableView: NSViewRepresentable {
                 onCopySHA: { [weak self] sha in self?.actions.onCopy(sha) },
                 onSelectParent: { [weak self] sha in self?.actions.onSelectParent(sha) },
                 browser: actions.browser,
-                onToggleFilesViewMode: { [weak self] in self?.actions.onToggleFilesViewMode() },
-                onSwitchToRightPanel: { [weak self] in self?.actions.onSwitchToRightPanel() }
+                onToggleFilesViewMode: { [weak self] in self?.actions.onToggleFilesViewMode() }
             )
             cell.configure(
                 row: commitRow,
