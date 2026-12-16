@@ -292,11 +292,11 @@ final class TabSessionStateTests: XCTestCase {
     }
 
     /// Reproduces the `NSRangeException` crash in `CommitGraphTableView` when rapidly switching between
-    /// repositories with different commit counts (or an unloaded tab) while a commit is expanded inline at a row
+    /// repositories with different commit counts (or an unloaded tab) while the bottom panel shows a commit at a row
     /// index exceeding the previous table's `numberOfRows`.
-    func testRapidTabSwitchingWithExpandedInlineCommitNeverCrashes() async throws {
+    func testRapidTabSwitchingWithBottomPanelNeverCrashes() async throws {
         let previousInspectorStyle = UserDefaults.standard.string(forKey: CommitInspectorStyle.storageKey)
-        UserDefaults.standard.set(CommitInspectorStyle.inline.rawValue, forKey: CommitInspectorStyle.storageKey)
+        UserDefaults.standard.set(CommitInspectorStyle.bottomPanel.rawValue, forKey: CommitInspectorStyle.storageKey)
         defer {
             if let previousInspectorStyle {
                 UserDefaults.standard.set(previousInspectorStyle, forKey: CommitInspectorStyle.storageKey)
@@ -320,7 +320,7 @@ final class TabSessionStateTests: XCTestCase {
         await bigStore.reload()
         XCTAssertGreaterThan(bigStore.commits.count, 40)
 
-        // Expand an inline commit far past `smallStore`'s row count.
+        // Select a commit far past `smallStore`'s row count.
         bigStore.selectedCommitID = bigStore.commits[35].id
         bigStore.showCommitInspector = true
 

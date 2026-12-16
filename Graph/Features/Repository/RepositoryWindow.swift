@@ -462,7 +462,7 @@ private struct CommitInspectorHost: View {
     @AppStorage(CommitInspectorStyle.storageKey) private var inspectorStyleRaw = CommitInspectorStyle.rightPanel.rawValue
 
     var body: some View {
-        // The split view builds inspector content even while the panel is closed (inline style); don't build the
+        // The split view builds inspector content even while the panel is closed (bottom panel style); don't build the
         // detail then. Only the style is checked: the panel's own presentation state decides when it slides shut.
         if inspectorStyleRaw == CommitInspectorStyle.rightPanel.rawValue, let commit = store.selectedCommit {
             CommitDetailView(store: store, commit: commit, accent: store.selectedCommitAccent)

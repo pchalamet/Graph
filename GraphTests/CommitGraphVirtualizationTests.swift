@@ -270,7 +270,7 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         let columns = ColumnLayout(showGraph: true, graphWidth: 70, showDate: true, showAuthor: true)
         let snapshot = CommitGraphTableSnapshot(
             commits: history.rows, commitsVersion: 1, indexByID: history.indexByID, uncommitted: nil,
-            columns: columns, selectedCommitID: sha, expandedCommitID: sha, headSHA: head,
+            columns: columns, selectedCommitID: sha, showsBottomPanel: true, headSHA: head,
             scrollRequest: nil, focusListToken: 0
         )
         var copied: [String] = []
@@ -331,14 +331,14 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         let rowMenu = try XCTUnwrap(try menu(row: 1, x: localBadgeX, y: 0))
         XCTAssertNotNil(rowMenu.item(withTitle: "Copy SHA"))
         XCTAssertNil(rowMenu.item(withTitle: "Copy Branch Name"))
-        XCTAssertNil(try menu(row: 1, x: localBadgeX, y: GraphMetrics.expandedHeaderHeight + 10))
+        XCTAssertNil(try menu(row: 1, x: localBadgeX, y: GraphMetrics.rowHeight + 10))
     }
 
-    func testSnapshotRowMappingWithInlineDetailRow() {
+    func testBottomPanelUsesSelectedCommitWithoutChangingRowMapping() {
         let history = makeLinearHistory(count: 4)
         let cols = ColumnLayout(showGraph: true, graphWidth: 56, showDate: true, showAuthor: true)
 
-        // Expand second commit (index 1) with no uncommitted row: row count stays invariant (unified row).
+        // Select the second commit without an uncommitted row.
         let expanded = CommitGraphTableSnapshot(
             commits: history.rows,
             commitsVersion: 1,
@@ -346,15 +346,13 @@ final class CommitGraphVirtualizationTests: XCTestCase {
             uncommitted: nil,
             columns: cols,
             selectedCommitID: history.rows[1].id,
-            expandedCommitID: history.rows[1].id,
+            showsBottomPanel: true,
             headSHA: history.head,
             scrollRequest: nil,
             focusListToken: 0
         )
         XCTAssertEqual(expanded.totalRowCount, 4)
-        XCTAssertEqual(expanded.expandedTableRow, 1)
-        XCTAssertTrue(expanded.isExpandedRow(1))
-        XCTAssertFalse(expanded.isExpandedRow(2))
+        XCTAssertEqual(expanded.bottomCommit?.id, history.rows[1].id)
         XCTAssertEqual(expanded.tableRow(forCommitID: history.rows[0].id), 0)
         XCTAssertEqual(expanded.tableRow(forCommitID: history.rows[1].id), 1)
         XCTAssertEqual(expanded.tableRow(forCommitID: history.rows[2].id), 2)
@@ -364,7 +362,7 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         XCTAssertEqual(expanded.commit(atTableRow: 2)?.id, history.rows[2].id)
         XCTAssertEqual(expanded.commit(atTableRow: 3)?.id, history.rows[3].id)
 
-        // Expand first commit (index 0) WITH uncommitted row
+        // Select the first commit with an uncommitted row.
         let withUncommitted = CommitGraphTableSnapshot(
             commits: history.rows,
             commitsVersion: 1,
@@ -372,18 +370,18 @@ final class CommitGraphVirtualizationTests: XCTestCase {
             uncommitted: UncommittedRowInfo(count: 1, headLane: 0, colorIndex: 0, connectsToHead: true),
             columns: cols,
             selectedCommitID: history.rows[0].id,
-            expandedCommitID: history.rows[0].id,
+            showsBottomPanel: true,
             headSHA: history.head,
             scrollRequest: nil,
             focusListToken: 0
         )
         XCTAssertEqual(withUncommitted.totalRowCount, 5)
-        XCTAssertEqual(withUncommitted.expandedTableRow, 1)
+        XCTAssertEqual(withUncommitted.bottomCommit?.id, history.rows[0].id)
         XCTAssertNil(withUncommitted.commit(atTableRow: 0))
         XCTAssertEqual(withUncommitted.commit(atTableRow: 1)?.id, history.rows[0].id)
         XCTAssertEqual(withUncommitted.commit(atTableRow: 2)?.id, history.rows[1].id)
 
-        // Unknown expandedCommitID (e.g. filtered out by search) produces no expanded row
+        // A selection filtered out by search hides the panel.
         let filteredOut = CommitGraphTableSnapshot(
             commits: history.rows,
             commitsVersion: 1,
@@ -391,12 +389,12 @@ final class CommitGraphVirtualizationTests: XCTestCase {
             uncommitted: nil,
             columns: cols,
             selectedCommitID: "missing",
-            expandedCommitID: "missing",
+            showsBottomPanel: true,
             headSHA: history.head,
             scrollRequest: nil,
             focusListToken: 0
         )
-        XCTAssertNil(filteredOut.expandedTableRow)
+        XCTAssertNil(filteredOut.bottomCommit)
         XCTAssertEqual(filteredOut.totalRowCount, 4)
     }
 
@@ -420,23 +418,10 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         ])
     }
 
-    func testInlineGraphGutterContinuationLanesDeduplicatesAndSkipsFades() {
-        let row = GraphRow(
-            nodeLane: 0,
-            colorIndex: 0,
-            segments: [
-                GraphSegment(part: .upper, fromLane: 2, toLane: 0, colorIndex: 2),
-                GraphSegment(part: .full, fromLane: 1, toLane: 1, colorIndex: 1),
-                GraphSegment(part: .lower, fromLane: 0, toLane: 1, colorIndex: 1),
-                GraphSegment(part: .lower, fromLane: 0, toLane: 0, colorIndex: 0, fades: true),
-                GraphSegment(part: .lower, fromLane: 0, toLane: 3, colorIndex: 3),
-            ],
-            laneCount: 4,
-            isMerge: true
-        )
-        let lanes = InlineGraphOverlayView.continuationLanes(from: row)
-        XCTAssertEqual(lanes.map(\.lane), [1, 3])
-        XCTAssertEqual(lanes.map(\.colorIndex), [1, 3])
+    func testBottomPanelPreservesSavedInlinePreference() {
+        XCTAssertEqual(CommitInspectorStyle(rawValue: "inline"), .bottomPanel)
+        XCTAssertEqual(CommitInspectorStyle.bottomPanel.title, "Bottom Panel")
+        XCTAssertNotNil(NSImage(systemSymbolName: CommitInspectorStyle.bottomPanel.symbol, accessibilityDescription: nil))
     }
 
     /// Holding an arrow key moves the highlight inside the table at once and tells the store only when the keys
@@ -551,7 +536,7 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         XCTAssertEqual(isSelected(13), false)
     }
 
-    func testInlineDetailExpandSwitchCollapseAndBoundedPool() {
+    func testBottomPanelStaysPinnedWhileHistoryScrolls() throws {
         let history = makeLinearHistory(count: 2000)
         let cols = ColumnLayout(showGraph: true, graphWidth: 70, showDate: true, showAuthor: true)
         let sampleFiles = [
@@ -586,7 +571,7 @@ final class CommitGraphVirtualizationTests: XCTestCase {
                 uncommitted: nil,
                 columns: cols,
                 selectedCommitID: expanded,
-                expandedCommitID: expanded,
+                showsBottomPanel: expanded != nil,
                 filesViewMode: .tree,
                 headSHA: history.head,
                 scrollRequest: nil,
@@ -622,26 +607,34 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         }
         XCTAssertEqual(tableView.numberOfRows, 2000)
 
-        // 1. Expand commit 2 (unified row 2 grows to expandedRowHeight; row count stays 2000)
-        hv.rootView = CommitGraphTableView(snapshot: makeSnapshot(expanded: history.rows[2].id), actions: actions)
+        let initialHeight = scrollView.frame.height
+        let lastVisible = Int(initialHeight / GraphMetrics.rowHeight) - 1
+        hv.rootView = CommitGraphTableView(snapshot: makeSnapshot(expanded: history.rows[lastVisible].id), actions: actions)
         settle()
         XCTAssertEqual(tableView.numberOfRows, 2000)
-        XCTAssertEqual(tableView.rect(ofRow: 2).height, GraphMetrics.expandedRowHeight, accuracy: 0.5)
-        XCTAssertEqual(tableView.rect(ofRow: 3).height, GraphMetrics.rowHeight, accuracy: 0.5)
-        XCTAssertEqual(countViews(ofType: InlineCommitDetailCellView.self, in: tableView), 1)
-        // One Liquid Glass card (`GlassBackgroundView`, no glass nested inside it, as in the inspector) and zero
-        // SwiftUI hosting views inside table rows.
-        XCTAssertEqual(countViews(ofType: GlassBackgroundView.self, in: tableView), 1)
+        XCTAssertTrue(tableView.visibleRect.contains(tableView.rect(ofRow: lastVisible)))
+        XCTAssertEqual(tableView.rect(ofRow: lastVisible).height, GraphMetrics.rowHeight, accuracy: 0.5)
+        let panel = try XCTUnwrap(findView(ofType: BottomCommitDetailView.self, in: hv))
+        XCTAssertFalse(panel.isDescendant(of: scrollView))
+        XCTAssertTrue(panel.superview === scrollView.superview)
+        let split = try XCTUnwrap(panel.superview as? NSSplitView)
+        XCTAssertFalse(split.isVertical)
+        XCTAssertEqual(panel.frame.maxY, split.bounds.height, accuracy: 0.5)
+        XCTAssertEqual(panel.frame.minY, scrollView.frame.maxY + split.dividerThickness, accuracy: 0.5)
+        XCTAssertEqual(panel.frame.height + scrollView.frame.height + split.dividerThickness, initialHeight, accuracy: 0.5)
+        XCTAssertGreaterThan(panel.frame.height, 100)
+        let panelFrame = panel.frame
+        XCTAssertEqual(countViews(ofType: GlassBackgroundView.self, in: panel), 0)
         XCTAssertEqual(countViews(ofType: NSHostingView<AnyView>.self, in: tableView), 0)
 
-        // 2. Switch expansion to commit 5
+        // Switching commits should reuse the same panel.
         hv.rootView = CommitGraphTableView(snapshot: makeSnapshot(expanded: history.rows[5].id), actions: actions)
         settle()
         XCTAssertEqual(tableView.numberOfRows, 2000)
-        XCTAssertEqual(tableView.rect(ofRow: 5).height, GraphMetrics.expandedRowHeight, accuracy: 0.5)
+        XCTAssertEqual(tableView.rect(ofRow: 5).height, GraphMetrics.rowHeight, accuracy: 0.5)
         XCTAssertEqual(tableView.rect(ofRow: 2).height, GraphMetrics.rowHeight, accuracy: 0.5)
 
-        // 3. Scroll far away and verify cell pool remains bounded
+        // Scroll far enough to recycle the selected row.
         let maxY = max(0, tableView.frame.height - scrollView.contentView.bounds.height)
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: maxY * 0.5))
         scrollView.reflectScrolledClipView(scrollView.contentView)
@@ -649,16 +642,44 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         hv.displayIfNeeded()
         XCTAssertLessThan(countViews(ofType: CommitGraphCellView.self, in: tableView), 80)
 
-        // 4. Collapse
+        XCTAssertFalse(tableView.visibleRect.intersects(tableView.rect(ofRow: 5)))
+        XCTAssertTrue(findView(ofType: BottomCommitDetailView.self, in: hv) === panel)
+        XCTAssertEqual(panel.frame, panelFrame)
+
+        // Closing the panel gives all the space back to the table.
         hv.rootView = CommitGraphTableView(snapshot: makeSnapshot(expanded: nil), actions: actions)
         settle()
         XCTAssertEqual(tableView.numberOfRows, 2000)
         XCTAssertEqual(tableView.rect(ofRow: 5).height, GraphMetrics.rowHeight, accuracy: 0.5)
+        XCTAssertNil(findView(ofType: BottomCommitDetailView.self, in: hv))
+        XCTAssertEqual(scrollView.frame.height, initialHeight, accuracy: 0.5)
     }
 
-    /// Rapid expand / switch / collapse must leave every visible row view exactly on its row rect (no blank,
-    /// row-sized gaps from an interrupted height animation) and the inline card laid out at its final size.
-    func testInlineDetailRapidTogglingKeepsRowFramesContiguous() {
+    func testBottomPanelDividerResizesAndRestoresHeight() throws {
+        let suite = "GraphTests.bottomPanel.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let split = CommitHistoryContainer(defaults: defaults)
+        split.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        split.setPanelVisible(true)
+        let panel = try XCTUnwrap(split.panel)
+        split.setPosition(350, ofDividerAt: 0)
+        let resized = 350 - split.dividerThickness
+        XCTAssertEqual(panel.frame.height, resized, accuracy: 0.5)
+        split.setFrameSize(NSSize(width: 800, height: 290))
+        XCTAssertGreaterThanOrEqual(split.scrollView.frame.height, 130)
+        split.setFrameSize(NSSize(width: 900, height: 700))
+        XCTAssertEqual(panel.frame.height, resized, accuracy: 0.5)
+        split.setPanelVisible(false)
+        XCTAssertEqual(split.scrollView.frame.height, 700, accuracy: 0.5)
+
+        let restored = CommitHistoryContainer(defaults: defaults)
+        restored.frame = split.frame
+        restored.setPanelVisible(true)
+        XCTAssertEqual(try XCTUnwrap(restored.panel).frame.height, resized, accuracy: 0.5)
+    }
+
+    func testBottomPanelRapidTogglingKeepsRowFramesContiguous() {
         let history = makeLinearHistory(count: 300)
         let cols = ColumnLayout(showGraph: true, graphWidth: 70, showDate: true, showAuthor: true)
         let actions = CommitGraphTableActions(
@@ -688,7 +709,7 @@ final class CommitGraphVirtualizationTests: XCTestCase {
                 uncommitted: nil,
                 columns: cols,
                 selectedCommitID: expanded,
-                expandedCommitID: expanded,
+                showsBottomPanel: expanded != nil,
                 filesViewMode: .tree,
                 headSHA: history.head,
                 scrollRequest: nil,
@@ -742,18 +763,8 @@ final class CommitGraphVirtualizationTests: XCTestCase {
             XCTAssertEqual(rowView.frame.minY, rect.minY, accuracy: 0.5, "row view \(row) is off its row rect")
             XCTAssertEqual(rowView.frame.height, rect.height, accuracy: 0.5, "row view \(row) has a stale height")
             let cell = rowView.view(atColumn: 0) as? NSView
-            if row == 1 {
-                XCTAssertTrue(cell is InlineCommitDetailCellView, "row \(row) should host the inline card")
-                XCTAssertEqual(cell?.frame.height ?? 0, GraphMetrics.expandedRowHeight, accuracy: 0.5)
-                if let card = cell.flatMap({ findView(ofType: GlassBackgroundView.self, in: $0) }) {
-                    XCTAssertGreaterThan(card.frame.height, GraphMetrics.expandedRowHeight - 20, "glass card not laid out at final height")
-                } else {
-                    XCTFail("inline card has no glass background")
-                }
-            } else {
-                XCTAssertTrue(cell is CommitGraphCellView, "row \(row) should host a commit cell")
-                XCTAssertEqual(cell?.frame.height ?? 0, GraphMetrics.rowHeight, accuracy: 0.5)
-            }
+            XCTAssertTrue(cell is CommitGraphCellView)
+            XCTAssertEqual(cell?.frame.height ?? 0, GraphMetrics.rowHeight, accuracy: 0.5)
         }
     }
 

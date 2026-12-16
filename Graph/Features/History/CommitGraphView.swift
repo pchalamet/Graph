@@ -5,9 +5,7 @@ import AppKit
 
 enum GraphMetrics {
     static let rowHeight: CGFloat = 26
-    static let expandedHeaderHeight: CGFloat = 30
-    static let inlineDetailHeight: CGFloat = 236
-    static let expandedRowHeight: CGFloat = expandedHeaderHeight + inlineDetailHeight
+    static let bottomPanelHeight: CGFloat = 266
     static let laneWidth: CGFloat = 14
     static let padding: CGFloat = 10
     static let maxVisibleLanes = 14
@@ -722,7 +720,7 @@ struct CommitGraphView: View {
                 store.openCompare(baseRef: commit.id, baseLabel: commit.shortID, targetRef: "", targetLabel: "Working Copy")
             },
             onCopy: { copy($0) },
-            onCloseInlineDetail: {
+            onCloseBottomPanel: {
                 store.showCommitInspector = false
             },
             onSelectParent: { sha in
@@ -872,7 +870,7 @@ struct CommitGraphView: View {
 
     private func select(_ id: String) {
         store.secondarySelectedCommitID = nil
-        if inspectorStyle == .inline && store.selectedCommitID == id && store.showCommitInspector {
+        if inspectorStyle == .bottomPanel && store.selectedCommitID == id && store.showCommitInspector {
             store.showCommitInspector = false
             return
         }
@@ -1225,11 +1223,6 @@ private struct CommitGraphListHost: View {
         )
     }
 
-    private var expandedCommitID: String? {
-        guard inspectorStyle == .inline, store.showCommitInspector else { return nil }
-        return store.selectedCommitID
-    }
-
     var body: some View {
         CommitGraphTableView(
             snapshot: CommitGraphTableSnapshot(
@@ -1242,7 +1235,7 @@ private struct CommitGraphListHost: View {
                 columns: columns,
                 selectedCommitID: store.selectedCommitID,
                 secondarySelectedCommitID: store.secondarySelectedCommitID,
-                expandedCommitID: expandedCommitID,
+                showsBottomPanel: inspectorStyle == .bottomPanel && store.showCommitInspector,
                 filesViewMode: filesViewMode,
                 headSHA: store.headSHA,
                 scrollRequest: scrollRequest,
@@ -1253,7 +1246,7 @@ private struct CommitGraphListHost: View {
     }
 }
 
-/// Compact Liquid Glass capsule toggle for choosing between Right Panel and Inline commit details.
+/// Compact Liquid Glass capsule toggle for choosing between Right Panel and Bottom Panel commit details.
 private struct InspectorStyleToggle: View {
     @Binding var styleRaw: String
     @State private var hovered: CommitInspectorStyle?

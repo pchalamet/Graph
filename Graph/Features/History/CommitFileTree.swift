@@ -3,7 +3,8 @@ import Foundation
 /// How commit details are displayed in the commit graph.
 enum CommitInspectorStyle: String, CaseIterable, Identifiable, Sendable {
     case rightPanel
-    case inline
+    // Preserve the saved choice from the former inline layout.
+    case bottomPanel = "inline"
 
     static let storageKey = "graph.commitInspectorStyle"
 
@@ -12,14 +13,14 @@ enum CommitInspectorStyle: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .rightPanel: "Right Panel"
-        case .inline: "Inline"
+        case .bottomPanel: "Bottom Panel"
         }
     }
 
     var symbol: String {
         switch self {
         case .rightPanel: "sidebar.right"
-        case .inline: "rectangle.expand.vertical"
+        case .bottomPanel: "rectangle.bottomthird.inset.filled"
         }
     }
 
@@ -32,7 +33,7 @@ enum CommitInspectorStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// How changed files are displayed inside the inline commit detail view.
+/// How changed files are displayed in the bottom panel.
 enum CommitFilesViewMode: String, CaseIterable, Identifiable, Sendable {
     case tree
     case list

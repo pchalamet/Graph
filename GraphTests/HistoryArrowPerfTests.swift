@@ -128,7 +128,7 @@ final class HistoryArrowPerfTests: XCTestCase {
     private func runArrows(inline: Bool, intervalMS: Double = 0) async throws {
         try requirePerfRun()
         let presses = Int(ProcessInfo.processInfo.environment["GRAPH_ARROW_PRESSES"] ?? "") ?? 400
-        UserDefaults.standard.set((inline ? CommitInspectorStyle.inline : CommitInspectorStyle.rightPanel).rawValue,
+        UserDefaults.standard.set((inline ? CommitInspectorStyle.bottomPanel : CommitInspectorStyle.rightPanel).rawValue,
                                   forKey: CommitInspectorStyle.storageKey)
         defer { UserDefaults.standard.removeObject(forKey: CommitInspectorStyle.storageKey) }
 
@@ -162,7 +162,7 @@ final class HistoryArrowPerfTests: XCTestCase {
         store.showCommitInspector = true
         for _ in 0..<20 { await frame(w) }
 
-        let label = inline ? "inline" : "rightPanel"
+        let label = inline ? "bottomPanel" : "rightPanel"
         // Net movement of the burst: `presses` alternate in blocks of 150 down / 150 up.
         let rows = store.history.rows
         let startIndex = rows.firstIndex { $0.id == store.selectedCommitID } ?? 0

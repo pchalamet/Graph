@@ -252,7 +252,6 @@
 		DC504163703A698F9E1736BF /* SidebarVirtualizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58C46D3BD721DEF86C0EB350 /* SidebarVirtualizationTests.swift */; };
 		DD6B449CE735904AB82D392E /* TreeSitterHighlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38288A7AB83825927A910B27 /* TreeSitterHighlighter.swift */; };
 		DE34F5854BAD63B8C98A247F /* CommitGraphTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F445034ED968FB7A87815D66 /* CommitGraphTableView.swift */; };
-		E012B08C4738AA56295F3CC1 /* InlineCommitDetailCellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D483FE9F7FF2FF58D8A2D410 /* InlineCommitDetailCellView.swift */; };
 		E064F0393A7D25CDE5439F09 /* RepositoryToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 846F2A60142351656D639D53 /* RepositoryToolbar.swift */; };
 		E084E311080EFA47FAD946BD /* InteractiveRebasePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 097FFC53AEB09E3D679B5B59 /* InteractiveRebasePlan.swift */; };
 		E0B221A31F14FF724C910976 /* QuickCommitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78C9114F9B04CCDBFC45B484 /* QuickCommitTests.swift */; };
@@ -284,6 +283,7 @@
 		FB26EA64D5BB0C181BE070AD /* ConflictParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31EA06F3D270F26FEB7A93B /* ConflictParserTests.swift */; };
 		FBAB1248013B36CAC8A2D84D /* InteractiveRebaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49CC80BCCF0CD5335BC3B2BF /* InteractiveRebaseTests.swift */; };
 		FD8A31A0C0BB07BB7C500396 /* TreeSitterRust in Frameworks */ = {isa = PBXBuildFile; productRef = 02761AE359C5727F3DC12FF8 /* TreeSitterRust */; };
+		FE4D28DC1BCF39B0D3655990 /* BottomCommitDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF1CF20101EB7EFB088BD250 /* BottomCommitDetailView.swift */; };
 		FE8F0DAEEB0662AAB2C41AC4 /* AskpassTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80841DD28D7A8C866D866F76 /* AskpassTests.swift */; };
 		FFEB14916160B81BA391796D /* MonorepoPerfTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62A350BBD085E885F7BDA386 /* MonorepoPerfTests.swift */; };
 /* End PBXBuildFile section */
@@ -545,6 +545,7 @@
 		BCB9884434E21E0B94EA51F5 /* QuickCommitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickCommitView.swift; sourceTree = "<group>"; };
 		BED759664A792A6397376290 /* RemoteURL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteURL.swift; sourceTree = "<group>"; };
 		BEFB78524A380AFBABAEAD7B /* StashTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StashTests.swift; sourceTree = "<group>"; };
+		BF1CF20101EB7EFB088BD250 /* BottomCommitDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomCommitDetailView.swift; sourceTree = "<group>"; };
 		C22BF8359229792146352A47 /* LineDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineDiff.swift; sourceTree = "<group>"; };
 		C2A0B2CFE1B6F4A1BE2D2F61 /* AvatarSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarSource.swift; sourceTree = "<group>"; };
 		C31E247AE2C80319F4F1C0A2 /* TreeSitterCSharp */ = {isa = PBXFileReference; lastKnownFileType = folder; name = TreeSitterCSharp; path = Vendor/TreeSitterCSharp; sourceTree = SOURCE_ROOT; };
@@ -565,7 +566,6 @@
 		D1E53CFF13A447181D038793 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D211AA7CD539083E3355C08A /* TreeSitterPython */ = {isa = PBXFileReference; lastKnownFileType = folder; name = TreeSitterPython; path = Vendor/TreeSitterPython; sourceTree = SOURCE_ROOT; };
 		D3B5B5F142B5FE4F571DDAA3 /* RepositorySessionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositorySessionState.swift; sourceTree = "<group>"; };
-		D483FE9F7FF2FF58D8A2D410 /* InlineCommitDetailCellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineCommitDetailCellView.swift; sourceTree = "<group>"; };
 		D4FDAE1BD1981321ABAD8994 /* PreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesTests.swift; sourceTree = "<group>"; };
 		D63633A1891C6D1CFE27B81F /* GitParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitParsingTests.swift; sourceTree = "<group>"; };
 		D6AE91249085BEB98357E2EF /* CommitGraphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommitGraphView.swift; sourceTree = "<group>"; };
@@ -799,13 +799,13 @@
 		3935103A87BC8225AB0A86DA /* History */ = {
 			isa = PBXGroup;
 			children = (
+				BF1CF20101EB7EFB088BD250 /* BottomCommitDetailView.swift */,
 				FFA764A2F767CC660F6BC4BB /* CommitDetailView.swift */,
 				8BAE4082711B7A1F29453F2C /* CommitFileTree.swift */,
 				F445034ED968FB7A87815D66 /* CommitGraphTableView.swift */,
 				D6AE91249085BEB98357E2EF /* CommitGraphView.swift */,
 				9679B95E93AAE4452EF886DA /* GraphDragSupport.swift */,
 				35CED7D6222E64320EB835A4 /* HistorySearchFilterPopover.swift */,
-				D483FE9F7FF2FF58D8A2D410 /* InlineCommitDetailCellView.swift */,
 				0322A41B335962DC14FE9440 /* RefBadges.swift */,
 			);
 			path = History;
@@ -1601,6 +1601,7 @@
 				CD26290A866761BF787B5F00 /* BlameCache.swift in Sources */,
 				389AD2745E19F4FC52D62ED4 /* BlameCommitPopover.swift in Sources */,
 				BCD4D227753358548D588031 /* BlameModel.swift in Sources */,
+				FE4D28DC1BCF39B0D3655990 /* BottomCommitDetailView.swift in Sources */,
 				88BFB423048564499F1635D8 /* BundledGrammarLicenses.swift in Sources */,
 				38E746B08153D381F40DEF15 /* CLIInstaller.swift in Sources */,
 				5B617AA83431ED93DD5E8DFE /* CanvasText.swift in Sources */,
@@ -1667,7 +1668,6 @@
 				9A8C58F9FACEDF5E4FA0D975 /* HunkPatch.swift in Sources */,
 				60CF8E1FF13716F710B631C2 /* ImageDiffDecoder.swift in Sources */,
 				6AC8420AACC4A5889692C5AC /* ImageDiffView.swift in Sources */,
-				E012B08C4738AA56295F3CC1 /* InlineCommitDetailCellView.swift in Sources */,
 				E084E311080EFA47FAD946BD /* InteractiveRebasePlan.swift in Sources */,
 				8654658792DE7D3060D91D81 /* InteractiveRebaseSheet.swift in Sources */,
 				56670B7F7D22CA89C71277C3 /* LicenseTexts.swift in Sources */,

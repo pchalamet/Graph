@@ -15,13 +15,13 @@ struct HistorySettingsView: View {
                 Picker(selection: $filesViewMode) {
                     ForEach(CommitFilesViewMode.allCases) { Text($0.title).tag($0) }
                 } label: {
-                    SettingLabel("Changed files, inline",
+                    SettingLabel("Changed files in Bottom Panel",
                                  detail: "Group a commit’s files by folder, or list them one after another.")
                 }
             } header: {
                 Text("Commit Details")
             } footer: {
-                Text("Right Panel shows details beside the graph. Inline opens them under the commit you select.")
+                Text("Right Panel shows details beside the graph. Bottom Panel keeps them below the graph as you scroll.")
             }
 
             Section("History") {

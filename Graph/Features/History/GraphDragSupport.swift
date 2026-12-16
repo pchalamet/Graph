@@ -44,7 +44,6 @@ final class GraphDragController {
                actions: CommitGraphTableActions) -> GraphDragStart? {
         guard let context = actions.dropContext() else { return nil }
         guard let commitRow = snapshot.commit(atTableRow: row) else { return nil }
-        if snapshot.isExpandedRow(row) && point.y > GraphMetrics.expandedHeaderHeight { return nil }
         let commit = commitRow.commit
         let item: GraphDragItem
         switch CommitGraphRowRenderer.badgeHit(at: point, row: commitRow, columns: snapshot.columns, rowWidth: rowWidth) {
@@ -86,7 +85,6 @@ final class GraphDragController {
                 snapshot: CommitGraphTableSnapshot, actions: CommitGraphTableActions) -> GraphDropHit? {
         guard let context, payload.repositoryPath == context.repositoryPath,
               let commitRow = snapshot.commit(atTableRow: row) else { return nil }
-        if snapshot.isExpandedRow(row) && point.y > GraphMetrics.expandedHeaderHeight { return nil }
         let sha = commitRow.commit.id
         var hit: GraphDropHit
         switch CommitGraphRowRenderer.badgeHitSpan(at: point, row: commitRow, columns: snapshot.columns, rowWidth: rowWidth) {

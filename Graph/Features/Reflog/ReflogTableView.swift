@@ -525,7 +525,7 @@ final class ReflogCellView: NSTableCellView, NSViewToolTipOwner {
 
 // MARK: - Changed files
 
-/// The selected entry's changed files, on the recycled table and cell the commit graph's inline details use.
+/// The selected entry's changed files, on the recycled table and cell the commit graph's bottom panel uses.
 struct ReflogFileList: NSViewRepresentable {
     let files: [CommitFile]
     let onOpen: (_ path: String) -> Void

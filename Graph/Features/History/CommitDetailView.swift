@@ -48,13 +48,13 @@ struct CommitDetailView: View {
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
-                    Button { inspectorStyleRaw = CommitInspectorStyle.inline.rawValue } label: {
-                        Image(systemName: CommitInspectorStyle.inline.symbol)
+                    Button { inspectorStyleRaw = CommitInspectorStyle.bottomPanel.rawValue } label: {
+                        Image(systemName: CommitInspectorStyle.bottomPanel.symbol)
                             .foregroundStyle(.tertiary)
                             .appFont(.control)
                     }
                     .buttonStyle(.plain)
-                    .help("Switch to Inline Commit Details")
+                    .help("Switch to Bottom Panel")
                     Button { store.showCommitInspector = false } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary).appFont(.heading)
                     }

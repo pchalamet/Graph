@@ -1,14 +1,14 @@
 import AppKit
 import CoreText
 
-/// Loading state for the files pane of an inline commit detail row.
-enum InlineCommitFilesState: Equatable {
+/// Loading state for the files pane of the bottom panel.
+enum CommitPanelFilesState: Equatable {
     case loading
     case loaded([CommitFile])
     case failed(String)
 }
 
-struct InlineCommitDetailCallbacks {
+struct CommitPanelCallbacks {
     let onClose: () -> Void
     let onCopySHA: (String) -> Void
     let onSelectParent: (String) -> Void
@@ -17,39 +17,25 @@ struct InlineCommitDetailCallbacks {
     let onSwitchToRightPanel: () -> Void
 }
 
-// MARK: - Unified Liquid Glass Expanded Commit Cell (Pure AppKit)
-
-/// Pure-AppKit expanded commit row that seamlessly fuses the commit row header and its inline detail body
-/// inside one continuous Liquid Glass card (`GlassBackgroundView`), while keeping the git graph lanes flowing
-/// uninterrupted down the left gutter. Zero SwiftUI hosting views inside scrolling rows.
+/// Commit details below the independently scrolling history table.
 @MainActor
-final class InlineCommitDetailCellView: NSView {
-    static let reuseIdentifier = NSUserInterfaceItemIdentifier("InlineCommitDetailCell")
-
-    private static let cardInsetX: CGFloat = 6
-    static let cardTopInset: CGFloat = 2
-    private static let cardBottomInset: CGFloat = 6
+final class BottomCommitDetailView: NSView {
     private static let fileRowHeight: CGFloat = 24
     private static let rightHeaderHeight: CGFloat = 28
 
     private var currentCommitID: String?
     private var currentRow: CommitRowModel?
     private var columns = ColumnLayout(showGraph: true, graphWidth: 56, showDate: true, showAuthor: true)
-    private var filesState: InlineCommitFilesState = .loading
+    private var filesState: CommitPanelFilesState = .loading
     private var filesViewMode: CommitFilesViewMode = .tree
-    private var callbacks: InlineCommitDetailCallbacks?
+    private var callbacks: CommitPanelCallbacks?
     private var copyFeedbackTask: Task<Void, Never>?
 
-    // Outer Liquid Glass panel wrapping both the commit header and inline detail body.
-    private let glassCard = GlassBackgroundView(cornerRadius: Radius.panel)
-    private let clippedSurface = ClippedGlassSurfaceView(cornerRadius: Radius.panel)
-
-    // Seamless commit header strip inside the top of the glass card.
-    private let headerStrip = InlineExpandedHeaderView()
+    private let headerStrip = CommitPanelHeaderView()
     private let headerDivider = SoftDividerView()
 
     // Left pane: author avatar + metadata chips + commit message.
-    private let leftScrollView = PassThroughScrollView()
+    private let leftScrollView = NSScrollView()
     private let leftContentView = InlineCommitMetadataView()
 
     // Soft inset vertical divider between left and right panes.
@@ -68,14 +54,11 @@ final class InlineCommitDetailCellView: NSView {
     private let closeButton: RowControlButton
 
     private let filesWell = SubtleInsetWellView()
-    private let filesScrollView = PassThroughScrollView()
+    private let filesScrollView = NSScrollView()
     private let filesTableView = InlineCommitFilesTableView()
     private let filesStatusStack = FlippedContainerView()
     private let loadingSpinner = NSProgressIndicator()
     private let statusMessageLabel = NSTextField(labelWithString: "")
-
-    // Unbroken graph lanes overlay (sits above the glass card so lines connect seamlessly across top/bottom edges).
-    private let graphOverlay = InlineGraphOverlayView()
 
     // File list data source.
     private var displayRows: [CommitFileDisplayRow] = []
@@ -105,34 +88,24 @@ final class InlineCommitDetailCellView: NSView {
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
 
-    /// Frames are laid out by hand, so a size change (row height committed, column resize, reuse at a new
-    /// width) must schedule `layout()`; otherwise the glass card keeps the frame from the previous size.
     override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size
         super.setFrameSize(newSize)
         if changed { needsLayout = true }
     }
 
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        alphaValue = 1
-    }
-
     // MARK: Setup
 
     private func setupHierarchy() {
-        addSubview(glassCard)
-        glassCard.contentView.addSubview(clippedSurface)
-
-        clippedSurface.addSubview(headerStrip)
-        clippedSurface.addSubview(headerDivider)
+        addSubview(headerStrip)
+        addSubview(headerDivider)
 
         configureScrollView(leftScrollView)
         leftScrollView.documentView = leftContentView
-        clippedSurface.addSubview(leftScrollView)
+        addSubview(leftScrollView)
 
-        clippedSurface.addSubview(splitDivider)
-        clippedSurface.addSubview(rightContainer)
+        addSubview(splitDivider)
+        addSubview(rightContainer)
 
         // Right pane header
         filesHeaderTitle.font = .systemFont(ofSize: AppFont.detail.size, weight: .semibold)
@@ -163,10 +136,10 @@ final class InlineCommitDetailCellView: NSView {
         viewModeButton.toolTip = "Toggle Tree / List View"
 
         rightPanelButton.action = #selector(handleSwitchToRightPanel)
-        rightPanelButton.toolTip = "Switch to Right Panel Inspector"
+        rightPanelButton.toolTip = "Switch to Right Panel"
 
         closeButton.action = #selector(handleClose)
-        closeButton.toolTip = "Collapse Commit Details (Esc)"
+        closeButton.toolTip = "Close Commit Details (Esc)"
 
         // Subtle inset well for the virtualized changed files table
         rightContainer.addSubview(filesWell)
@@ -209,9 +182,6 @@ final class InlineCommitDetailCellView: NSView {
         filesStatusStack.addSubview(loadingSpinner)
         filesStatusStack.addSubview(statusMessageLabel)
         filesWell.addSubview(filesStatusStack)
-
-        // Continuous graph overlay on top of the left edge of the glass card
-        addSubview(graphOverlay)
     }
 
     private func configureScrollView(_ sv: NSScrollView) {
@@ -230,9 +200,9 @@ final class InlineCommitDetailCellView: NSView {
     func configure(
         row: CommitRowModel,
         columns: ColumnLayout,
-        filesState: InlineCommitFilesState,
+        filesState: CommitPanelFilesState,
         filesViewMode: CommitFilesViewMode,
-        callbacks: InlineCommitDetailCallbacks
+        callbacks: CommitPanelCallbacks
     ) {
         self.callbacks = callbacks
         let commitChanged = currentCommitID != row.id || currentRow != row
@@ -246,8 +216,9 @@ final class InlineCommitDetailCellView: NSView {
         self.filesViewMode = filesViewMode
 
         if commitChanged || columnsChanged {
-            headerStrip.configure(row: row, columns: columns, cardInsetX: Self.cardInsetX)
-            graphOverlay.configure(row: row, visible: columns.showGraph)
+            var headerColumns = columns
+            headerColumns.showGraph = false
+            headerStrip.configure(row: row, columns: headerColumns)
         }
 
         if commitChanged {
@@ -342,34 +313,19 @@ final class InlineCommitDetailCellView: NSView {
         super.layout()
         let w = bounds.width
         let h = bounds.height
-        guard w > 0, h > 0 else { return }
+        guard w > 60, h > 40 else { return }
 
-        // 1. Unified Liquid Glass panel spanning the full row width (with small breathing insets).
-        let cardW = max(0, w - Self.cardInsetX * 2)
-        let cardH = max(0, h - Self.cardTopInset - Self.cardBottomInset)
-        glassCard.frame = CGRect(x: Self.cardInsetX, y: Self.cardTopInset, width: cardW, height: cardH)
-        clippedSurface.frame = CGRect(x: 0, y: 0, width: cardW, height: cardH)
+        let headerH = GraphMetrics.rowHeight + 2
+        headerStrip.frame = CGRect(x: 0, y: 0, width: w, height: headerH)
 
-        // 2. Continuous graph lanes overlay on top of the left edge (y = 0...h, zero gap).
-        let gutterW = columns.showGraph ? columns.graphWidth : 0
-        graphOverlay.frame = CGRect(x: 0, y: 0, width: gutterW, height: h)
-        graphOverlay.isHidden = !columns.showGraph
-
-        guard cardW > 60, cardH > 40 else { return }
-
-        // 3. Commit row header inside the top of the Liquid Glass card.
-        let headerH = GraphMetrics.expandedHeaderHeight - Self.cardTopInset
-        headerStrip.frame = CGRect(x: 0, y: 0, width: cardW, height: headerH)
-        headerStrip.fullRowWidth = w
-
-        let bodyLeading: CGFloat = columns.showGraph ? max(14, columns.graphWidth - Self.cardInsetX + 4) : 14
+        let bodyLeading: CGFloat = 14
         let bodyTrailing: CGFloat = 12
-        headerDivider.frame = CGRect(x: bodyLeading, y: headerH, width: max(0, cardW - bodyLeading - bodyTrailing), height: 1)
+        headerDivider.frame = CGRect(x: bodyLeading, y: headerH, width: max(0, w - bodyLeading - bodyTrailing), height: 1)
 
-        // 4. Split detail body into left (author + metadata + message) and right (changed files).
+        // Split detail body into left (author + metadata + message) and right (changed files).
         let bodyY = headerH + 1
-        let bodyH = max(0, cardH - bodyY)
-        let bodyW = max(0, cardW - bodyLeading - bodyTrailing)
+        let bodyH = max(0, h - bodyY)
+        let bodyW = max(0, w - bodyLeading - bodyTrailing)
         guard bodyW > 120, bodyH > 20 else { return }
 
         let splitGap: CGFloat = 14
@@ -386,7 +342,7 @@ final class InlineCommitDetailCellView: NSView {
         splitDivider.frame = CGRect(x: dividerX, y: bodyY + 12, width: 1, height: max(0, bodyH - 24))
         rightContainer.frame = CGRect(x: rightX, y: bodyY, width: rightW, height: bodyH)
 
-        // 5. Right pane header: title + stats on left, floating Liquid Glass action capsule on right.
+        // Right pane header: title + stats on left, floating Liquid Glass action capsule on right.
         let topPad: CGFloat = 8
         let rightHeaderH = Self.rightHeaderHeight
         let capsuleButtons = [copyButton, viewModeButton, rightPanelButton, closeButton]
@@ -430,7 +386,7 @@ final class InlineCommitDetailCellView: NSView {
             filesDeletionsLabel.frame = .zero
         }
 
-        // 6. Files well below header.
+        // Files well below header.
         let wellY = topPad + rightHeaderH + 4
         let wellH = max(0, bodyH - wellY - 10)
         filesWell.frame = CGRect(x: 0, y: wellY, width: rightW, height: wellH)
@@ -519,7 +475,7 @@ final class InlineCommitDetailCellView: NSView {
 
 // MARK: - Files Table DataSource & Delegate
 
-extension InlineCommitDetailCellView: NSTableViewDataSource, NSTableViewDelegate {
+extension BottomCommitDetailView: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int {
         displayRows.count
     }
@@ -554,19 +510,13 @@ extension InlineCommitDetailCellView: NSTableViewDataSource, NSTableViewDelegate
     }
 }
 
-// MARK: - Seamless Expanded Commit Header
+// MARK: - Commit header
 
-/// Renders the commit row's badges, subject, date, author, and SHA at the exact column positions of normal rows,
-/// on the plain glass of the card (the inspector's colours: no accent wash).
+/// Shows the selected commit even when its row has scrolled out of view.
 @MainActor
-private final class InlineExpandedHeaderView: NSView {
+private final class CommitPanelHeaderView: NSView {
     private var row: CommitRowModel?
     private var columns = ColumnLayout(showGraph: true, graphWidth: 56, showDate: true, showAuthor: true)
-    private var cardInsetX: CGFloat = 6
-    var fullRowWidth: CGFloat = 0 {
-        didSet { if oldValue != fullRowWidth { needsDisplay = true } }
-    }
-
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -584,11 +534,6 @@ private final class InlineExpandedHeaderView: NSView {
         let changed = newSize != frame.size
         super.setFrameSize(newSize)
         if changed { needsDisplay = true }
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        // Let GraphTableView handle header clicks (collapse / badge double-click / context menu).
-        nil
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -596,10 +541,9 @@ private final class InlineExpandedHeaderView: NSView {
         needsDisplay = true
     }
 
-    func configure(row: CommitRowModel, columns: ColumnLayout, cardInsetX: CGFloat) {
+    func configure(row: CommitRowModel, columns: ColumnLayout) {
         self.row = row
         self.columns = columns
-        self.cardInsetX = cardInsetX
         needsDisplay = true
     }
 
@@ -607,10 +551,7 @@ private final class InlineExpandedHeaderView: NSView {
         guard let row, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.saveGState()
 
-        // Translate back by `-cardInsetX` so columns align pixel-for-pixel with collapsed commit rows.
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        let rowWidth = fullRowWidth > 0 ? fullRowWidth : (bounds.width + cardInsetX * 2)
-        ctx.translateBy(x: -cardInsetX, y: 0)
         CommitGraphRowRenderer.drawCommit(
             row,
             columns: columns,
@@ -618,103 +559,11 @@ private final class InlineExpandedHeaderView: NSView {
             isHovered: false,
             scale: scale,
             in: ctx,
-            bounds: CGRect(x: 0, y: 0, width: rowWidth, height: bounds.height),
+            bounds: bounds,
             drawBackground: false,
             drawGraph: false
         )
         ctx.restoreGState()
-    }
-}
-
-// MARK: - Continuous Graph Lanes Overlay
-
-/// Draws the commit's graph node + upper/lower curves in the top header band and straight vertical lane
-/// continuations down through the rest of the card, connecting pixel-for-pixel with rows above and below.
-@MainActor
-final class InlineGraphOverlayView: NSView {
-    private var row: CommitRowModel?
-    private var continuationLanes: [(lane: Int, colorIndex: Int)] = []
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layerContentsRedrawPolicy = .onSetNeedsDisplay
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var isFlipped: Bool { true }
-    override var isOpaque: Bool { false }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        let changed = newSize != frame.size
-        super.setFrameSize(newSize)
-        if changed { needsDisplay = true }
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
-
-    func configure(row: CommitRowModel, visible: Bool) {
-        let lanes = Self.continuationLanes(from: row.layout)
-        self.row = row
-        self.continuationLanes = lanes
-        isHidden = !visible
-        needsDisplay = true
-    }
-
-    /// Computes every lane exiting the bottom of a commit row (full pass-throughs and non-fading lower segments).
-    static func continuationLanes(from layout: GraphRow) -> [(lane: Int, colorIndex: Int)] {
-        var seen = Set<Int>()
-        var result: [(lane: Int, colorIndex: Int)] = []
-        for seg in layout.segments {
-            switch seg.part {
-            case .full:
-                if seen.insert(seg.toLane).inserted {
-                    result.append((seg.toLane, seg.colorIndex))
-                }
-            case .lower where !seg.fades:
-                if seen.insert(seg.toLane).inserted {
-                    result.append((seg.toLane, seg.colorIndex))
-                }
-            default:
-                break
-            }
-        }
-        return result
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let row, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let headerH = GraphMetrics.expandedHeaderHeight
-
-        // 1. Vertical continuation lanes below the header down to the bottom edge.
-        if !continuationLanes.isEmpty && bounds.height > headerH {
-            ctx.saveGState()
-            ctx.clip(to: CGRect(x: 0, y: headerH - 0.5, width: bounds.width, height: bounds.height - headerH + 1))
-            ctx.setLineWidth(2)
-            ctx.setLineCap(.butt)
-            for item in continuationLanes {
-                let x = GraphMetrics.x(item.lane)
-                ctx.setStrokeColor(Palette.laneNSColor(item.colorIndex).cgColor)
-                ctx.move(to: CGPoint(x: x, y: headerH - 0.5))
-                ctx.addLine(to: CGPoint(x: x, y: bounds.height + 0.5))
-                ctx.strokePath()
-            }
-            ctx.restoreGState()
-        }
-
-        // 2. Commit node & curves in the top header band (connects seamlessly to y = 0 above and y = headerH below).
-        CommitGraphRowRenderer.drawGraphColumn(
-            row.layout,
-            isHead: row.isHead,
-            width: bounds.width,
-            height: headerH,
-            in: ctx
-        )
     }
 }
 
@@ -819,7 +668,7 @@ final class InlineCommitMetadataView: NSView {
         let innerW = max(100, width - 6)
         var y = Self.paddingTop
 
-        // 1. Author block, as in CommitDetailView: name, then email and date in secondary.
+        // Author block, as in CommitDetailView: name, then email and date in secondary.
         avatarView.frame = CGRect(x: 0, y: y, width: Self.avatarSize, height: Self.avatarSize)
         let textX = Self.avatarSize + 10
         let textW = max(60, innerW - textX)
@@ -830,7 +679,7 @@ final class InlineCommitMetadataView: NSView {
         divider.frame = CGRect(x: 0, y: y, width: innerW, height: 1)
         y += 1 + 9
 
-        // 2. Labeled rows, as in CommitDetailView: "Commit" + SHA with copy, "Parent(s)" + accent capsules.
+        // Labeled rows, as in CommitDetailView: "Commit" + SHA with copy, "Parent(s)" + accent capsules.
         let rowH: CGFloat = 18
         let valueX = Self.labelColumnWidth + 8
         let valueW = max(40, innerW - valueX)
@@ -857,7 +706,7 @@ final class InlineCommitMetadataView: NSView {
         }
         y += 14
 
-        // 3. Commit subject + body
+        // Commit subject + body
         let subjectHeight = measureWrappingHeight(subjectLabel, width: innerW)
         subjectLabel.frame = CGRect(x: 0, y: y, width: innerW, height: subjectHeight)
         y += subjectHeight
@@ -1293,11 +1142,11 @@ final class InlineCommitFileCellView: NSView {
 
             let indentX = 10 + CGFloat(depth) * 14
 
-            // 1. Status badge: the shared solid FileStatusBadge, as in the inspector and Changes list.
+            // Status badge: the shared solid FileStatusBadge, as in the inspector and Changes list.
             let badgeSize = FileStatusBadge.side
             FileStatusBadge.draw(file.status, at: CGPoint(x: indentX, y: floor((h - badgeSize) * 0.5)), in: ctx)
 
-            // 2. Right-aligned +/- stats
+            // Right-aligned +/- stats
             var rightEdge = w - 10
             if file.deletions > 0 {
                 let delStr = "−\(file.deletions)"
@@ -1314,7 +1163,7 @@ final class InlineCommitFileCellView: NSView {
                 rightEdge -= 8
             }
 
-            // 3. File name (+ muted directory in flat list mode)
+            // File name (+ muted directory in flat list mode)
             let nameX = indentX + badgeSize + 8
             let availW = max(0, rightEdge - nameX)
             if availW > 2 {
@@ -1375,26 +1224,6 @@ private final class FlippedContainerView: NSView {
     override var isOpaque: Bool { false }
 }
 
-private final class ClippedGlassSurfaceView: NSView {
-    private let radius: CGFloat
-
-    init(cornerRadius: CGFloat) {
-        self.radius = cornerRadius
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = cornerRadius
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var isFlipped: Bool { true }
-    override var isOpaque: Bool { false }
-}
-
 private final class SoftDividerView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1413,32 +1242,7 @@ private final class SoftDividerView: NSView {
     }
 }
 
-/// Plain container for the files list: the inspector lists files straight on the glass, with no inset fill.
+/// Plain container for the files list: no inset fill or border.
 private final class SubtleInsetWellView: NSView {
     override var isFlipped: Bool { true }
-}
-
-/// An `NSScrollView` that forwards scroll wheel events to the enclosing scroll view when its own content
-/// doesn't overflow or has reached the top/bottom edge, preventing scroll-trapping inside an inline table row.
-private final class PassThroughScrollView: NSScrollView {
-    override func scrollWheel(with event: NSEvent) {
-        guard let doc = documentView else {
-            nextResponder?.scrollWheel(with: event)
-            return
-        }
-        let visible = contentView.bounds
-        let maxY = max(0, doc.frame.height - visible.height)
-        if maxY <= 0.5 {
-            nextResponder?.scrollWheel(with: event)
-            return
-        }
-        let dy = event.scrollingDeltaY
-        let atTop = visible.origin.y <= 0.5
-        let atBottom = visible.origin.y >= maxY - 0.5
-        if (dy > 0 && atTop) || (dy < 0 && atBottom) {
-            nextResponder?.scrollWheel(with: event)
-            return
-        }
-        super.scrollWheel(with: event)
-    }
 }

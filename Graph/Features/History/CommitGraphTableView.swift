@@ -100,7 +100,7 @@ struct CommitGraphTableSnapshot {
     let columns: ColumnLayout
     let selectedCommitID: String?
     let secondarySelectedCommitID: String?
-    let expandedCommitID: String?
+    let showsBottomPanel: Bool
     let filesViewMode: CommitFilesViewMode
     let headSHA: String?
     let scrollRequest: ScrollRequest?
@@ -116,7 +116,7 @@ struct CommitGraphTableSnapshot {
         columns: ColumnLayout,
         selectedCommitID: String?,
         secondarySelectedCommitID: String? = nil,
-        expandedCommitID: String? = nil,
+        showsBottomPanel: Bool = false,
         filesViewMode: CommitFilesViewMode = .tree,
         headSHA: String?,
         scrollRequest: ScrollRequest?,
@@ -131,7 +131,7 @@ struct CommitGraphTableSnapshot {
         self.columns = columns
         self.selectedCommitID = selectedCommitID
         self.secondarySelectedCommitID = secondarySelectedCommitID
-        self.expandedCommitID = expandedCommitID
+        self.showsBottomPanel = showsBottomPanel
         self.filesViewMode = filesViewMode
         self.headSHA = headSHA
         self.scrollRequest = scrollRequest
@@ -140,23 +140,14 @@ struct CommitGraphTableSnapshot {
 
     var hasUncommitted: Bool { uncommitted != nil }
 
-    /// Table row index of the commit currently expanded inline, if any.
-    var expandedTableRow: Int? {
-        guard let expandedCommitID, let idx = indexByID[expandedCommitID] else { return nil }
-        return idx + (hasUncommitted ? 1 : 0)
-    }
-
-    var expandedCommitRow: CommitRowModel? {
-        guard let expandedCommitID, let idx = indexByID[expandedCommitID], commits.indices.contains(idx) else { return nil }
-        return commits[idx]
+    var bottomCommit: CommitRowModel? {
+        guard showsBottomPanel, let selectedCommitID, let index = indexByID[selectedCommitID],
+              commits.indices.contains(index) else { return nil }
+        return commits[index]
     }
 
     var totalRowCount: Int {
         commits.count + (hasUncommitted ? 1 : 0)
-    }
-
-    func isExpandedRow(_ row: Int) -> Bool {
-        expandedTableRow == row
     }
 
     func tableRow(forCommitID id: String) -> Int? {
@@ -205,7 +196,7 @@ struct CommitGraphTableActions {
     let onCompareWithHead: (Commit) -> Void
     let onCompareWithWorkingTree: (Commit) -> Void
     let onCopy: (String) -> Void
-    let onCloseInlineDetail: () -> Void
+    let onCloseBottomPanel: () -> Void
     let onSelectParent: (String) -> Void
     let onOpenFileDiff: (String, String) -> Void
     let onToggleFilesViewMode: () -> Void
@@ -246,7 +237,7 @@ struct CommitGraphTableActions {
         onCompareWithHead: @escaping (Commit) -> Void = { _ in },
         onCompareWithWorkingTree: @escaping (Commit) -> Void = { _ in },
         onCopy: @escaping (String) -> Void,
-        onCloseInlineDetail: @escaping () -> Void = {},
+        onCloseBottomPanel: @escaping () -> Void = {},
         onSelectParent: @escaping (String) -> Void = { _ in },
         onOpenFileDiff: @escaping (String, String) -> Void = { _, _ in },
         onToggleFilesViewMode: @escaping () -> Void = {},
@@ -288,7 +279,7 @@ struct CommitGraphTableActions {
         self.onCompareWithHead = onCompareWithHead
         self.onCompareWithWorkingTree = onCompareWithWorkingTree
         self.onCopy = onCopy
-        self.onCloseInlineDetail = onCloseInlineDetail
+        self.onCloseBottomPanel = onCloseBottomPanel
         self.onSelectParent = onSelectParent
         self.onOpenFileDiff = onOpenFileDiff
         self.onToggleFilesViewMode = onToggleFilesViewMode
@@ -299,6 +290,83 @@ struct CommitGraphTableActions {
 }
 
 // MARK: - SwiftUI Bridge
+
+/// The panel is a sibling of the scroll view. Changing selection never resizes a row.
+final class CommitHistoryContainer: NSSplitView, NSSplitViewDelegate {
+    let scrollView = NSScrollView()
+    private(set) var panel: BottomCommitDetailView?
+    private static let heightKey = "graph.commitDetails.bottomHeight"
+    private let defaults: UserDefaults
+    private var preferredHeight: CGFloat
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let saved = defaults.double(forKey: Self.heightKey)
+        preferredHeight = saved > 0 ? saved : GraphMetrics.bottomPanelHeight
+        super.init(frame: .zero)
+        isVertical = false
+        dividerStyle = .thin
+        delegate = self
+        addSubview(scrollView)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setPanelVisible(_ visible: Bool) {
+        guard visible != (panel != nil) else { return }
+        if visible {
+            let view = BottomCommitDetailView()
+            panel = view
+            addSubview(view)
+        } else {
+            panel?.removeFromSuperview()
+            panel = nil
+        }
+        layoutPanes()
+    }
+
+    // Keep room for both panes, even when the window is shorter than their usual minimums.
+    private var availableHeight: CGFloat { max(0, bounds.height - dividerThickness) }
+    private var minimumHistory: CGFloat { min(5 * GraphMetrics.rowHeight, floor(availableHeight / 2)) }
+    private var minimumPanel: CGFloat { min(150, floor(availableHeight / 2)) }
+
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt index: Int) -> CGFloat {
+        minimumHistory
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt index: Int) -> CGFloat {
+        availableHeight - minimumPanel
+    }
+
+    func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
+        layoutPanes()
+    }
+
+    private var panelHeight: CGFloat {
+        min(max(preferredHeight, minimumPanel), availableHeight - minimumHistory)
+    }
+
+    private func layoutPanes() {
+        guard let panel else {
+            scrollView.frame = bounds
+            return
+        }
+        let height = panelHeight
+        let historyHeight = availableHeight - height
+        scrollView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: historyHeight)
+        panel.frame = CGRect(x: 0, y: historyHeight + dividerThickness, width: bounds.width, height: height)
+    }
+
+    func splitViewDidResizeSubviews(_ notification: Notification) {
+        // A temporary clamp during a window resize must not overwrite the user's choice.
+        guard let panel, panel.frame.height > 0,
+              abs(scrollView.frame.height + panel.frame.height - availableHeight) < 0.5,
+              abs(panel.frame.height - panelHeight) > 0.5
+        else { return }
+        preferredHeight = panel.frame.height
+        defaults.set(Double(preferredHeight), forKey: Self.heightKey)
+    }
+}
 
 /// Virtualized AppKit table view for the commit graph.
 /// Recycles a small fixed pool of `CommitGraphCellView` instances (sized to the visible viewport) and renders each
@@ -311,8 +379,9 @@ struct CommitGraphTableView: NSViewRepresentable {
         Coordinator(snapshot: snapshot, actions: actions)
     }
 
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+    func makeNSView(context: Context) -> CommitHistoryContainer {
+        let container = CommitHistoryContainer()
+        let scrollView = container.scrollView
         scrollView.drawsBackground = false
         scrollView.backgroundColor = .clear
         scrollView.borderType = .noBorder
@@ -343,12 +412,9 @@ struct CommitGraphTableView: NSViewRepresentable {
         tableView.addTableColumn(column)
 
         let coordinator = context.coordinator
-        coordinator.attach(scrollView: scrollView, tableView: tableView)
+        coordinator.attach(container: container, tableView: tableView)
         tableView.dataSource = coordinator
         tableView.delegate = coordinator
-        tableView.onIsExpandedRow = { [weak coordinator] row in
-            coordinator?.snapshot.isExpandedRow(row) ?? false
-        }
         tableView.onRowClick = { [weak coordinator] row, point, width, clickCount in
             coordinator?.handleRowClick(row, at: point, rowWidth: width, clickCount: clickCount, isCommand: false)
         }
@@ -394,7 +460,7 @@ struct CommitGraphTableView: NSViewRepresentable {
         }
 
         scrollView.documentView = tableView
-        coordinator.syncInlineFilesLoading(refreshCell: false)
+        coordinator.updateBottomPanel()
         tableView.reloadData()
 
         if let req = snapshot.scrollRequest {
@@ -402,14 +468,14 @@ struct CommitGraphTableView: NSViewRepresentable {
         } else {
             coordinator.restoreSavedScrollOffset()
         }
-        return scrollView
+        return container
     }
 
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+    func updateNSView(_ container: CommitHistoryContainer, context: Context) {
         context.coordinator.apply(snapshot: snapshot, actions: actions)
     }
 
-    static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+    static func dismantleNSView(_ nsView: CommitHistoryContainer, coordinator: Coordinator) {
         coordinator.detach()
     }
 
@@ -421,7 +487,8 @@ struct CommitGraphTableView: NSViewRepresentable {
         var actions: CommitGraphTableActions
         let drag = GraphDragController()
 
-        private weak var scrollView: NSScrollView?
+        private weak var container: CommitHistoryContainer?
+        private var scrollView: NSScrollView? { container?.scrollView }
         private weak var tableView: GraphTableView?
         private var boundsObserver: NSObjectProtocol?
         private var lastScrollToken: UUID?
@@ -430,9 +497,9 @@ struct CommitGraphTableView: NSViewRepresentable {
         private var pendingSavedScrollRestore = false
         private var isRestoringScroll = false
         private var menuActions: [Int: () -> Void] = [:]
-        private var inlineFilesCommitID: String?
-        private var inlineFilesState: InlineCommitFilesState = .loading
-        private var inlineFilesTask: Task<Void, Never>?
+        private var panelFilesCommitID: String?
+        private var panelFilesState: CommitPanelFilesState = .loading
+        private var panelFilesTask: Task<Void, Never>?
 
         // Keyboard skimming. Arrow keys move the highlight here, in AppKit, at once; the store (and with it every
         // SwiftUI view that depends on the selection) is told once the keys pause or are released. Pushing each step
@@ -458,12 +525,13 @@ struct CommitGraphTableView: NSViewRepresentable {
         }
 
         deinit {
-            inlineFilesTask?.cancel()
+            panelFilesTask?.cancel()
             pendingFlush?.invalidate()
         }
 
-        func attach(scrollView: NSScrollView, tableView: GraphTableView) {
-            self.scrollView = scrollView
+        func attach(container: CommitHistoryContainer, tableView: GraphTableView) {
+            self.container = container
+            let scrollView = container.scrollView
             self.tableView = tableView
             boundsObserver = NotificationCenter.default.addObserver(
                 forName: NSView.boundsDidChangeNotification,
@@ -482,8 +550,8 @@ struct CommitGraphTableView: NSViewRepresentable {
         }
 
         func detach() {
-            inlineFilesTask?.cancel()
-            inlineFilesTask = nil
+            panelFilesTask?.cancel()
+            panelFilesTask = nil
             pendingFlush?.invalidate()
             pendingFlush = nil
             if let boundsObserver {
@@ -498,9 +566,6 @@ struct CommitGraphTableView: NSViewRepresentable {
             if repoChanged, let clip = scrollView?.contentView, !isRestoringScroll {
                 old.scrollOffset?.y = max(0, clip.bounds.origin.y)
             }
-            let oldExpandedRow = old.expandedTableRow
-            let newExpandedRow = newSnapshot.expandedTableRow
-
             self.snapshot = newSnapshot
             self.actions = newActions
             if repoChanged {
@@ -511,9 +576,9 @@ struct CommitGraphTableView: NSViewRepresentable {
                 pendingFlush?.invalidate()
                 pendingFlush = nil
                 pendingScrollRequest = nil
-                inlineFilesTask?.cancel()
-                inlineFilesTask = nil
-                inlineFilesCommitID = nil
+                panelFilesTask?.cancel()
+                panelFilesTask = nil
+                panelFilesCommitID = nil
                 lastFocusListToken = newSnapshot.focusListToken
                 lastScrollToken = newSnapshot.scrollRequest?.token
             }
@@ -525,9 +590,8 @@ struct CommitGraphTableView: NSViewRepresentable {
                 || old.commitsVersion != newSnapshot.commitsVersion
                 || old.hasUncommitted != newSnapshot.hasUncommitted
 
-            // Prepare inline file loading state without touching table cell views while `tableView.numberOfRows`
-            // still reflects the previous repository/snapshot; `reloadData()` below will render the new cell.
-            syncInlineFilesLoading(refreshCell: !structureChanged)
+            let openingPanel = container?.panel == nil && newSnapshot.bottomCommit != nil
+            updateBottomPanel()
 
             if structureChanged {
                 tableView.reloadData()
@@ -538,20 +602,6 @@ struct CommitGraphTableView: NSViewRepresentable {
                 tableView.refreshHoverFromMouseLocation()
             } else {
                 // O(1) incremental updates without rebuilding the table.
-                if oldExpandedRow != newExpandedRow {
-                    let rowLimit = min(newSnapshot.totalRowCount, tableView.numberOfRows)
-                    var changedRows = IndexSet()
-                    if let oldExpandedRow, oldExpandedRow >= 0, oldExpandedRow < rowLimit {
-                        changedRows.insert(oldExpandedRow)
-                    }
-                    if let newExpandedRow, newExpandedRow >= 0, newExpandedRow < rowLimit {
-                        changedRows.insert(newExpandedRow)
-                    }
-                    if !changedRows.isEmpty {
-                        applyExpansionChange(rows: changedRows, newExpandedRow: newExpandedRow)
-                    }
-                }
-
                 if old.uncommitted != newSnapshot.uncommitted, let info = newSnapshot.uncommitted {
                     if let cell = cellView(at: 0) {
                         cell.configureUncommitted(info, columns: newSnapshot.columns, isHovered: tableView.isRowHighlighted(0))
@@ -562,23 +612,15 @@ struct CommitGraphTableView: NSViewRepresentable {
                         guard let self else { return }
                         if let cell = rowView.view(atColumn: 0) as? CommitGraphCellView {
                             self.configureCell(cell, atRow: rowIndex)
-                        } else if let inlineCell = rowView.view(atColumn: 0) as? InlineCommitDetailCellView {
-                            self.configureInlineCell(inlineCell)
                         }
                     }
-                } else if oldExpandedRow == newExpandedRow,
-                          let newExpandedRow,
-                          (old.expandedCommitID != newSnapshot.expandedCommitID || old.filesViewMode != newSnapshot.filesViewMode),
-                          let inlineCell = inlineCellView(at: newExpandedRow) {
-                    configureInlineCell(inlineCell)
                 }
-
                 refreshSelectionHighlight()
 
-                // When expanding a commit near the bottom of the viewport, nudge scroll just enough to reveal
-                // the unified card (unless an explicit scrollRequest is already taking over).
-                if let expandedRow = newExpandedRow, expandedRow != oldExpandedRow, newSnapshot.scrollRequest?.token == lastScrollToken {
-                    ensureExpandedRowVisible(expandedRow)
+                if openingPanel, let id = newSnapshot.selectedCommitID,
+                   let row = newSnapshot.tableRow(forCommitID: id), newSnapshot.scrollRequest?.token == lastScrollToken {
+                    container?.layoutSubtreeIfNeeded()
+                    tableView.scrollRowToVisible(row)
                 }
             }
 
@@ -592,86 +634,47 @@ struct CommitGraphTableView: NSViewRepresentable {
             }
         }
 
-        /// Swaps rows between the collapsed commit cell and the inline detail card.
-        ///
-        /// Row heights change *without* NSTableView's built-in height animation: that animation moves row views on
-        /// their own layers, and when it overlaps a reload of the same rows (or a quick second toggle, or the
-        /// clip-view scroll that reveals the card) rows end up at stale origins, leaving blank row-sized gaps that
-        /// only go away on a full reload. Heights are committed first so the reloaded cells are created at their
-        /// final size, then the new card fades in.
-        private func applyExpansionChange(rows changedRows: IndexSet, newExpandedRow: Int?) {
-            guard let tableView else { return }
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0
-                ctx.allowsImplicitAnimation = false
-                tableView.noteHeightOfRows(withIndexesChanged: changedRows)
-                tableView.reloadData(forRowIndexes: changedRows, columnIndexes: IndexSet(integer: 0))
-            }
-            tableView.layoutSubtreeIfNeeded()
-            tableView.refreshHoverFromMouseLocation()
-
-            if let newExpandedRow, let card = inlineCellView(at: newExpandedRow) {
-                card.layoutSubtreeIfNeeded()
-                card.alphaValue = 0
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.18
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    card.animator().alphaValue = 1
-                }
-            }
-        }
-
-        func syncInlineFilesLoading(refreshCell: Bool = true) {
-            guard let sha = snapshot.expandedCommitID else {
-                inlineFilesTask?.cancel()
-                inlineFilesTask = nil
-                inlineFilesCommitID = nil
-                inlineFilesState = .loading
+        func updateBottomPanel() {
+            let row = snapshot.bottomCommit
+            container?.setPanelVisible(row != nil)
+            guard let sha = row?.id else {
+                panelFilesTask?.cancel()
+                panelFilesTask = nil
+                panelFilesCommitID = nil
+                panelFilesState = .loading
                 return
             }
-            if inlineFilesCommitID == sha { return }
+            defer { configureBottomPanel() }
+            if panelFilesCommitID == sha { return }
 
-            inlineFilesTask?.cancel()
-            inlineFilesCommitID = sha
+            panelFilesTask?.cancel()
+            panelFilesCommitID = sha
 
             if let cached = actions.cachedCommitFiles(sha) {
-                inlineFilesState = .loaded(cached)
-                if refreshCell { refreshLiveInlineCell() }
+                panelFilesState = .loaded(cached)
                 return
             }
 
-            inlineFilesState = .loading
-            if refreshCell { refreshLiveInlineCell() }
+            panelFilesState = .loading
 
             let loader = actions.loadCommitFiles
-            inlineFilesTask = Task { @MainActor [weak self] in
+            panelFilesTask = Task { @MainActor [weak self] in
                 do {
                     let files = try await loader(sha)
-                    guard !Task.isCancelled, let self, self.inlineFilesCommitID == sha else { return }
-                    self.inlineFilesState = .loaded(files)
-                    self.refreshLiveInlineCell()
+                    guard !Task.isCancelled, let self, self.panelFilesCommitID == sha else { return }
+                    self.panelFilesState = .loaded(files)
+                    self.configureBottomPanel()
                 } catch {
-                    guard !Task.isCancelled, let self, self.inlineFilesCommitID == sha else { return }
-                    self.inlineFilesState = .failed(error.localizedDescription)
-                    self.refreshLiveInlineCell()
+                    guard !Task.isCancelled, let self, self.panelFilesCommitID == sha else { return }
+                    self.panelFilesState = .failed(error.localizedDescription)
+                    self.configureBottomPanel()
                 }
             }
-        }
-
-        private func refreshLiveInlineCell() {
-            guard let expandedRow = snapshot.expandedTableRow,
-                  let cell = inlineCellView(at: expandedRow) else { return }
-            configureInlineCell(cell)
         }
 
         private func cellView(at row: Int) -> CommitGraphCellView? {
             guard let tableView, row >= 0, row < snapshot.totalRowCount, row < tableView.numberOfRows else { return nil }
             return tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? CommitGraphCellView
-        }
-
-        private func inlineCellView(at row: Int) -> InlineCommitDetailCellView? {
-            guard let tableView, row >= 0, row < snapshot.totalRowCount, row < tableView.numberOfRows else { return nil }
-            return tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? InlineCommitDetailCellView
         }
 
         private func configureCell(_ cell: CommitGraphCellView, atRow row: Int) {
@@ -685,10 +688,10 @@ struct CommitGraphTableView: NSViewRepresentable {
             }
         }
 
-        private func configureInlineCell(_ cell: InlineCommitDetailCellView) {
-            guard let commitRow = snapshot.expandedCommitRow else { return }
-            let callbacks = InlineCommitDetailCallbacks(
-                onClose: { [weak self] in self?.actions.onCloseInlineDetail() },
+        private func configureBottomPanel() {
+            guard let cell = container?.panel, let commitRow = snapshot.bottomCommit else { return }
+            let callbacks = CommitPanelCallbacks(
+                onClose: { [weak self] in self?.actions.onCloseBottomPanel() },
                 onCopySHA: { [weak self] sha in self?.actions.onCopy(sha) },
                 onSelectParent: { [weak self] sha in self?.actions.onSelectParent(sha) },
                 onOpenFileDiff: { [weak self] sha, path in self?.actions.onOpenFileDiff(sha, path) },
@@ -698,7 +701,7 @@ struct CommitGraphTableView: NSViewRepresentable {
             cell.configure(
                 row: commitRow,
                 columns: snapshot.columns,
-                filesState: inlineFilesState,
+                filesState: panelFilesState,
                 filesViewMode: snapshot.filesViewMode,
                 callbacks: callbacks
             )
@@ -710,23 +713,7 @@ struct CommitGraphTableView: NSViewRepresentable {
             snapshot.totalRowCount
         }
 
-        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-            snapshot.isExpandedRow(row) ? GraphMetrics.expandedRowHeight : GraphMetrics.rowHeight
-        }
-
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-            if snapshot.isExpandedRow(row) {
-                let cell: InlineCommitDetailCellView
-                if let reused = tableView.makeView(withIdentifier: InlineCommitDetailCellView.reuseIdentifier, owner: self) as? InlineCommitDetailCellView {
-                    cell = reused
-                } else {
-                    cell = InlineCommitDetailCellView()
-                    cell.identifier = InlineCommitDetailCellView.reuseIdentifier
-                }
-                configureInlineCell(cell)
-                return cell
-            }
-
             let cell: CommitGraphCellView
             if let reused = tableView.makeView(withIdentifier: CommitGraphCellView.reuseIdentifier, owner: self) as? CommitGraphCellView {
                 cell = reused
@@ -872,7 +859,7 @@ struct CommitGraphTableView: NSViewRepresentable {
             } else if flushedSelectionIDs.isEmpty {
                 return                          // nothing handed over yet, keep showing it
             } else {
-                // Selection changed from somewhere else (sidebar, inline detail, command-click).
+                // Selection changed from somewhere else (sidebar, bottom panel, command-click).
                 localSelectionID = nil
                 flushedSelectionIDs.removeAll()
             }
@@ -926,42 +913,6 @@ struct CommitGraphTableView: NSViewRepresentable {
                 }
             } else if pendingSavedScrollRestore {
                 restoreSavedScrollOffset()
-            }
-        }
-
-        private func ensureExpandedRowVisible(_ row: Int) {
-            guard let scrollView, let tableView,
-                  row >= 0, row < snapshot.totalRowCount, row < tableView.numberOfRows else { return }
-            let clipView = scrollView.contentView
-            let visible = clipView.bounds
-            guard visible.height > 1 else { return }
-
-            let rowRect = tableView.rect(ofRow: row)
-            guard !rowRect.isEmpty else { return }
-
-            let targetY: CGFloat
-            if rowRect.minY < visible.minY {
-                targetY = rowRect.minY
-            } else if rowRect.maxY > visible.maxY {
-                // Keep the commit header itself visible at the top if the viewport is shorter than the card.
-                targetY = min(rowRect.minY, rowRect.maxY - visible.height)
-            } else {
-                return
-            }
-            let contentHeight = tableView.frame.height + scrollView.contentInsets.bottom
-            let maxY = max(0, contentHeight - visible.height)
-            let clampedY = min(max(0, targetY), maxY)
-            guard abs(clampedY - visible.origin.y) > 0.5 else { return }
-
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.2
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                clipView.animator().setBoundsOrigin(NSPoint(x: 0, y: clampedY))
-            } completionHandler: { [weak scrollView, weak clipView] in
-                Task { @MainActor in
-                    guard let scrollView, let clipView else { return }
-                    scrollView.reflectScrolledClipView(clipView)
-                }
             }
         }
 
@@ -1028,12 +979,8 @@ struct CommitGraphTableView: NSViewRepresentable {
             menuActions.removeAll(keepingCapacity: true)
             let menu = NSMenu()
             menu.delegate = self
-            let isExpanded = snapshot.isExpandedRow(row)
-            let topInset = isExpanded ? InlineCommitDetailCellView.cardTopInset : 0
-            let rowHeight = isExpanded ? GraphMetrics.expandedHeaderHeight : GraphMetrics.rowHeight
-            let badgePoint = CGPoint(x: point.x, y: point.y - topInset)
-            let hit = CommitGraphRowRenderer.badgeHit(at: badgePoint, row: commitRow, columns: snapshot.columns,
-                                                      rowWidth: rowWidth, rowHeight: rowHeight - topInset)
+            let hit = CommitGraphRowRenderer.badgeHit(at: point, row: commitRow, columns: snapshot.columns,
+                                                      rowWidth: rowWidth, rowHeight: GraphMetrics.rowHeight)
             if let ref = hit?.branch(in: commitRow.commit.refs) {
                 populateBranchMenu(menu, ref: ref, sha: commitRow.id)
             } else {
@@ -1239,8 +1186,6 @@ final class GraphTableView: NSTableView, NSViewToolTipOwner {
     /// Row, point in row coordinates, row width, click count.
     var onRowClick: ((Int, CGPoint, CGFloat, Int) -> Void)?
     var onCommandRowClick: ((Int, CGPoint, CGFloat, Int) -> Void)?
-    /// Returns true for the commit row currently expanded inline (header behaves like a row, body hosts AppKit controls).
-    var onIsExpandedRow: ((Int) -> Bool)?
     var onArrowMove: ((Int, Bool) -> Void)?
     /// An arrow key was released: the keyboard skim is over.
     var onArrowEnd: (() -> Void)?
@@ -1345,10 +1290,6 @@ final class GraphTableView: NSTableView, NSViewToolTipOwner {
         let r = row(at: pt)
         if r >= 0 {
             let rowPt = point(pt, inRow: r)
-            if onIsExpandedRow?(r) == true && rowPt.y > GraphMetrics.expandedHeaderHeight {
-                super.mouseDown(with: event)
-                return
-            }
             window?.makeFirstResponder(self)
             // Only a plain single press can become a drag.
             let plain = event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
@@ -1502,9 +1443,6 @@ final class GraphTableView: NSTableView, NSViewToolTipOwner {
         let r = row(at: pt)
         guard r >= 0 else { return nil }
         let rowPt = point(pt, inRow: r)
-        if onIsExpandedRow?(r) == true && rowPt.y > GraphMetrics.expandedHeaderHeight {
-            return nil
-        }
         guard let menu = onBuildContextMenu?(r, rowPt, bounds.width) else { return nil }
         let old = contextMenuRow
         contextMenuRow = r
@@ -1547,9 +1485,6 @@ final class GraphTableView: NSTableView, NSViewToolTipOwner {
         let r = row(at: point)
         guard r >= 0 else { return "" }
         let rowPt = self.point(point, inRow: r)
-        if onIsExpandedRow?(r) == true && rowPt.y > GraphMetrics.expandedHeaderHeight {
-            return ""
-        }
         return onToolTip?(r, rowPt, bounds.width) ?? ""
     }
 
