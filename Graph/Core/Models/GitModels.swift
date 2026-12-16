@@ -281,7 +281,11 @@ struct DiffWindowRequest: Hashable, Codable, Sendable {
     let source: DiffSource
     var showBlame: Bool = false
 
-    init(repoPath: String, source: DiffSource, showBlame: Bool = false) {
+    let showCommitFiles: Bool
+    var showsFile = false
+
+    init(repoPath: String, source: DiffSource, showBlame: Bool = false, showCommitFiles: Bool = false) {
+        self.showCommitFiles = showCommitFiles
         self.repoPath = repoPath
         self.source = source
         self.showBlame = showBlame
@@ -291,6 +295,8 @@ struct DiffWindowRequest: Hashable, Codable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         repoPath = try container.decode(String.self, forKey: .repoPath)
         source = try container.decode(DiffSource.self, forKey: .source)
+        showsFile = try container.decodeIfPresent(Bool.self, forKey: .showsFile) ?? false
+        showCommitFiles = try container.decodeIfPresent(Bool.self, forKey: .showCommitFiles) ?? false
         showBlame = try container.decodeIfPresent(Bool.self, forKey: .showBlame) ?? false
     }
 }

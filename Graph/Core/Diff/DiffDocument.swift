@@ -85,6 +85,8 @@ enum DiffDisplayItem: Hashable, Identifiable, Sendable {
 
 /// Fully aligned diff of two file versions.
 struct DiffDocument: Sendable {
+    /// Stable across value copies, independent of the view model's publication counter.
+    let id = UUID()
     let sideBySide: DiffLayout
     let unified: DiffLayout
     let blocks: [DiffBlock]

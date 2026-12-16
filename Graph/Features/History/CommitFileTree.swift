@@ -149,3 +149,25 @@ enum CommitFileDisplayRow: Equatable, Sendable {
         }
     }
 }
+
+extension CommitFileDisplayRow {
+    // Large repositories can have tens of thousands of paths. Sort and compress off the UI thread.
+    @concurrent static func snapshotRows(for snapshot: CommitSnapshot) async -> [Self] {
+        guard !Task.isCancelled else { return [] }
+        return build(from: snapshot.files, mode: .tree)
+    }
+
+    static func visibleRows(_ rows: [Self], collapsing paths: Set<String>) -> [Self] {
+        var hiddenBelow: Int?
+        return rows.filter { row in
+            let depth: Int
+            switch row {
+            case .folder(_, _, let d), .file(_, _, _, let d): depth = d
+            }
+            if let hiddenBelow, depth > hiddenBelow { return false }
+            hiddenBelow = nil
+            if case .folder(_, let path, _) = row, paths.contains(path) { hiddenBelow = depth }
+            return true
+        }
+    }
+}

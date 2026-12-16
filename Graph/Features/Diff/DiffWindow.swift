@@ -4,12 +4,14 @@ import SwiftUI
 struct DiffWindow: View {
     @Environment(\.dismiss) private var dismiss
     let request: DiffWindowRequest
+    let updateRequest: (DiffWindowRequest) -> Void
     @State private var model: DiffViewModel
-    @State private var showHistory = true
+    @State private var showInspector = true
     @State private var showInfo = false
     @State private var focusFilterToken = 0
 
-    init(request: DiffWindowRequest) {
+    init(request: DiffWindowRequest, updateRequest: @escaping (DiffWindowRequest) -> Void) {
+        self.updateRequest = updateRequest
         self.request = request
         let repo = GitRepository(url: URL(fileURLWithPath: request.repoPath))
         _model = State(initialValue: DiffViewModel(repo: repo, source: request.source, showBlame: request.showBlame))
@@ -51,26 +53,38 @@ struct DiffWindow: View {
                     .popover(isPresented: $showInfo, arrowEdge: .bottom) {
                         DiffInfoPopover(model: model)
                     }
-                    Toggle(isOn: $showHistory) {
-                        Label("History", systemImage: "sidebar.right")
+                    Toggle(isOn: $showInspector) {
+                        Label(request.showCommitFiles ? "Changed Files" : "History", systemImage: "sidebar.right")
                     }
                     .pointingHandCursor()
-                    .help("Show File History (⇧⌘B)")
+                    .help(request.showCommitFiles ? "Show Changed Files (⇧⌘B)" : "Show File History (⇧⌘B)")
                 }
             }
-            .inspector(isPresented: $showHistory) {
-                FileHistoryPanel(model: model, focusFilterToken: focusFilterToken) { dismiss() }
-                    .inspectorColumnWidth(min: 260, ideal: 300, max: 440)
+            .inspector(isPresented: $showInspector) {
+                Group {
+                    if request.showCommitFiles {
+                        CommitChangesPanel(model: model, focusFilterToken: focusFilterToken) { dismiss() }
+                    } else {
+                        FileHistoryPanel(model: model, focusFilterToken: focusFilterToken) { dismiss() }
+                    }
+                }
+                .inspectorColumnWidth(min: 260, ideal: 300, max: 440)
             }
             .focusedSceneValue(\.diffWindowActions, DiffWindowCommandActions(
+                showCommitFiles: request.showCommitFiles,
                 currentMode: model.mode,
                 setMode: { model.mode = $0 },
-                toggleHistory: { showHistory.toggle() },
+                toggleHistory: { showInspector.toggle() },
                 toggleInfo: { showInfo.toggle() },
                 toggleBlame: { model.showBlame.toggle() },
                 focusFind: { model.openFind() },
-                focusFilter: { showHistory = true; focusFilterToken += 1 }
+                focusFilter: { showInspector = true; focusFilterToken += 1 }
             ))
+            // Keep the window identity in sync when navigating the commit's files.
+            .onChange(of: model.source) { _, source in
+                guard request.showCommitFiles, source != request.source else { return }
+                updateRequest(DiffWindowRequest(repoPath: request.repoPath, source: source, showCommitFiles: true))
+            }
             .onChange(of: request) { _, r in
                 model.setSource(r.source, repo: GitRepository(url: URL(fileURLWithPath: r.repoPath)))
                 if r.showBlame { model.showBlame = true }

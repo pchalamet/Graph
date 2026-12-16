@@ -730,9 +730,7 @@ struct CommitGraphView: View {
                     store.info("Parent \(sha.prefix(8)) is outside the loaded history")
                 }
             },
-            onOpenFileDiff: { sha, path in
-                store.diffRequest = .commit(sha: sha, path: path)
-            },
+            browser: CommitBrowser(store: store),
             onToggleFilesViewMode: {
                 filesViewModeRaw = filesViewMode.toggled.rawValue
             },

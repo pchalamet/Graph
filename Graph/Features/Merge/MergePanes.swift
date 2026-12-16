@@ -683,7 +683,7 @@ struct HunkComparePopover: View {
                 Button("Compare Entire Files") {
                     model.popoverHunk = nil
                     if let path = model.selectedPath {
-                        model.store.diffRequest = .compare(a: "HEAD", b: "MERGE_HEAD", path: path)
+                        model.store.openDiff(.compare(a: "HEAD", b: "MERGE_HEAD", path: path))
                     }
                 }
                 .glassButtonStyle()

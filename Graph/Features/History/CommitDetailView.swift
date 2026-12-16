@@ -3,6 +3,7 @@ import AppKit
 
 /// Inspector content for the selected commit: author, sha, parents, refs, message and changed files.
 struct CommitDetailView: View {
+    private var browser: CommitBrowser { CommitBrowser(store: store) }
     @Bindable var store: RepositoryStore
     let commit: Commit
     var accent: Color = Palette.accent
@@ -180,7 +181,7 @@ struct CommitDetailView: View {
         let name = (file.path as NSString).lastPathComponent
         let dir = (file.path as NSString).deletingLastPathComponent
         return Button {
-            store.diffRequest = .commit(sha: commit.id, path: file.path)
+            browser.diff(commit.id, file.path)
         } label: {
             HStack(spacing: 8) {
                 FileStatusBadge(status: file.status)
@@ -209,7 +210,7 @@ struct CommitDetailView: View {
         .help(file.oldPath.map { "\($0) → \(file.path)" } ?? file.path)
         .contextMenu {
             Button("Open Diff") {
-                store.openDiff(.commit(sha: commit.id, path: file.path), showBlame: false)
+                browser.diff(commit.id, file.path)
             }
             Button("Show Blame") {
                 store.openDiff(.commit(sha: commit.id, path: file.path), showBlame: true)

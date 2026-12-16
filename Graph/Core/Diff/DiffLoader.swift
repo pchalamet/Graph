@@ -60,14 +60,32 @@ enum DiffLoader {
 
     /// Sides for "commit vs its first parent" (follows a rename inside that commit).
     static func previousSides(of sha: String, path p: String, repo: GitRepository) async -> (DiffSide, DiffSide) {
-        let commit = try? await repo.commit(sha)
-        let full = commit?.id ?? sha
-        var oldPath = p
-        if let files = try? await repo.commitFiles(full), let f = files.first(where: { $0.path == p }), let op = f.oldPath {
-            oldPath = op
+        await CommitComparison.load(sha, repo: repo).sides(path: p)
+    }
+
+    /// Keep the first parent and rename information together while browsing one commit.
+    struct CommitComparison: Sendable {
+        let sha: String
+        let parent: DiffRevision
+        let files: [CommitFile]
+        let failure: String?
+
+        static func load(_ sha: String, repo: GitRepository) async -> Self {
+            let commit = try? await repo.commit(sha)
+            let full = commit?.id ?? sha
+            let parent = commit?.parents.first.map { DiffRevision.commit($0) } ?? .empty
+            do {
+                let files = try await repo.commitFiles(full)
+                return Self(sha: full, parent: parent, files: files, failure: nil)
+            } catch {
+                return Self(sha: full, parent: parent, files: [], failure: error.localizedDescription)
+            }
         }
-        let a: DiffRevision = commit?.parents.first.map { .commit($0) } ?? .empty
-        return (DiffSide(revision: a, path: oldPath), DiffSide(revision: .commit(full), path: p))
+
+        func sides(path: String) -> (DiffSide, DiffSide) {
+            let oldPath = files.first { $0.path == path }?.oldPath ?? path
+            return (DiffSide(revision: parent, path: oldPath), DiffSide(revision: .commit(sha), path: path))
+        }
     }
 
     private static func revision(_ s: String) -> DiffRevision {

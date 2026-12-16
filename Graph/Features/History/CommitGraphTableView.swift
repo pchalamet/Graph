@@ -198,7 +198,7 @@ struct CommitGraphTableActions {
     let onCopy: (String) -> Void
     let onCloseBottomPanel: () -> Void
     let onSelectParent: (String) -> Void
-    let onOpenFileDiff: (String, String) -> Void
+    let browser: CommitBrowser?
     let onToggleFilesViewMode: () -> Void
     let onSwitchToRightPanel: () -> Void
     let cachedCommitFiles: (String) -> [CommitFile]?
@@ -239,7 +239,7 @@ struct CommitGraphTableActions {
         onCopy: @escaping (String) -> Void,
         onCloseBottomPanel: @escaping () -> Void = {},
         onSelectParent: @escaping (String) -> Void = { _ in },
-        onOpenFileDiff: @escaping (String, String) -> Void = { _, _ in },
+        browser: CommitBrowser? = nil,
         onToggleFilesViewMode: @escaping () -> Void = {},
         onSwitchToRightPanel: @escaping () -> Void = {},
         cachedCommitFiles: @escaping (String) -> [CommitFile]? = { _ in nil },
@@ -281,7 +281,7 @@ struct CommitGraphTableActions {
         self.onCopy = onCopy
         self.onCloseBottomPanel = onCloseBottomPanel
         self.onSelectParent = onSelectParent
-        self.onOpenFileDiff = onOpenFileDiff
+        self.browser = browser
         self.onToggleFilesViewMode = onToggleFilesViewMode
         self.onSwitchToRightPanel = onSwitchToRightPanel
         self.cachedCommitFiles = cachedCommitFiles
@@ -694,7 +694,7 @@ struct CommitGraphTableView: NSViewRepresentable {
                 onClose: { [weak self] in self?.actions.onCloseBottomPanel() },
                 onCopySHA: { [weak self] sha in self?.actions.onCopy(sha) },
                 onSelectParent: { [weak self] sha in self?.actions.onSelectParent(sha) },
-                onOpenFileDiff: { [weak self] sha, path in self?.actions.onOpenFileDiff(sha, path) },
+                browser: actions.browser,
                 onToggleFilesViewMode: { [weak self] in self?.actions.onToggleFilesViewMode() },
                 onSwitchToRightPanel: { [weak self] in self?.actions.onSwitchToRightPanel() }
             )

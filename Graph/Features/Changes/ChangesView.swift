@@ -159,7 +159,7 @@ struct ChangesView: View {
             unstage: { store.setFilesStaged($0, stage: false) },
             discard: { pendingDiscard = $0 },
             stash: { items in store.presentStashSheet(paths: items.map(\.path)) },
-            activate: { store.diffRequest = source(for: $0) },
+            activate: { store.openDiff(source(for: $0)) },
             stageAll: { Task { await store.stageAllChanges() } },
             unstageAll: { Task { await store.unstageAllChanges() } },
             reveal: { items in

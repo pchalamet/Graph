@@ -56,6 +56,7 @@ struct DiffPreferences: Equatable, Sendable {
 final class DiffViewModel {
     private(set) var repo: GitRepository
     private(set) var source: DiffSource
+    private(set) var comparison: DiffLoader.CommitComparison?
     private(set) var sideA: DiffSide
     private(set) var sideB: DiffSide
     private(set) var result: DiffLoadResult?
@@ -302,6 +303,7 @@ final class DiffViewModel {
 
         self.changesSession = changesSession
         self.sessionFileID = fileID
+        comparison = nil
         self.repo = repo
         self.source = source
         self.activeRefreshToken = refreshToken
@@ -413,7 +415,11 @@ final class DiffViewModel {
 
     func setSource(_ source: DiffSource, repo: GitRepository? = nil) {
         var changed = source != self.source
-        if let repo, repo.url != self.repo.url { self.repo = repo; changed = true }
+        if let repo, repo.url != self.repo.url {
+            self.repo = repo
+            comparison = nil
+            changed = true
+        }
         guard changed else { return }
         self.source = source
         sidesResolved = false
@@ -552,7 +558,19 @@ final class DiffViewModel {
         isLoading = true
         loadTask = Task {
             if needsResolve {
-                (a, b) = await DiffLoader.sides(for: source, repo: repo)
+                if case .commit(let sha, let path) = source {
+                    if let comparison, comparison.sha == sha {
+                        (a, b) = comparison.sides(path: path)
+                    } else {
+                        comparison = nil
+                        let loaded = await DiffLoader.CommitComparison.load(sha, repo: repo)
+                        guard gen == generation else { return }
+                        comparison = loaded
+                        (a, b) = loaded.sides(path: path)
+                    }
+                } else {
+                    (a, b) = await DiffLoader.sides(for: source, repo: repo)
+                }
                 guard gen == generation else { return }
                 sideA = a; sideB = b; sidesResolved = true
             }
@@ -592,6 +610,24 @@ final class DiffViewModel {
     }
 
     // MARK: Blame
+
+    /// Install a read-only file in the existing code renderer without diffing it against its parent.
+    func displayFile(_ document: DiffDocument, sha: String, path: String) {
+        cancelBlame()
+        blameDocument = nil
+        blameError = nil
+        blameVersion &+= 1
+        source = .commit(sha: sha, path: path)
+        sideA = DiffSide(revision: .empty, path: path)
+        sideB = DiffSide(revision: .commit(sha), path: path)
+        sidesResolved = true
+        mode = .unified
+        resetViewState()
+        let info = DiffSideInfo(exists: true, lineCount: document.unified.rows.count)
+        publish(.document(document, a: DiffSideInfo(exists: false, lineCount: 0), b: info),
+                entries: [:], keepPosition: false, firstPublish: true)
+        if showBlame { loadBlame() }
+    }
 
     private func cancelBlame() {
         blameTask?.cancel()

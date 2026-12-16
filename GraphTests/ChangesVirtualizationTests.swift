@@ -311,6 +311,73 @@ final class ChangesViewHostingTests: XCTestCase {
         }
     }
 
+    func testDiffTableRebuildsForDifferentDocumentAtSameVersion() throws {
+        let model = DiffViewModel(repo: GitRepository(url: FileManager.default.temporaryDirectory),
+                                  source: .commit(sha: "HEAD", path: "file"))
+        func snapshot(_ count: Int) -> DiffTableSnapshot {
+            let old = (0..<count).map { "line \($0)" }
+            var new = old
+            new[count / 2] = "changed"
+            let doc = DiffDocument.build(old: old, new: new, ops: LineDiff.diff(old, new))
+            return DiffTableSnapshot(document: doc, version: 1, mode: .sideBySide,
+                                     expanded: [], wrap: false, horizontalOffset: 0,
+                                     currentChange: 0, scrollRequest: 0, hunkEntries: [:])
+        }
+        let long = snapshot(200), short = snapshot(2)
+        let coordinator = DiffTableView.Coordinator(snapshot: long, model: model)
+        let table = DiffNSTableView()
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        coordinator.attach(table, scrollView: scroll)
+        defer { coordinator.detach() }
+        for next in [short, long, short] {
+            coordinator.apply(next, model: model)
+            XCTAssertEqual(coordinator.items, DiffItemList(layout: next.layout, expanded: []))
+            XCTAssertNil(coordinator.tableView(table, viewFor: nil, row: coordinator.items.count))
+        }
+    }
+
+    func testFileViewerSwitchesPaths() async throws {
+        let temp = try await TempRepo(initialFiles: ["a.txt": "first", "src/b.txt": "second\nthird"])
+        let sha = try await temp.g("rev-parse", "HEAD").trimmingCharacters(in: .whitespacesAndNewlines)
+        func viewer(_ path: String) -> SnapshotWindow {
+            SnapshotWindow(repo: temp.repo, sha: sha, path: path, select: { _ in })
+        }
+        let (window, hv) = host(viewer("a.txt"))
+        defer { window.close() }
+        for (path, expected) in [("a.txt", ["first"]), ("src/b.txt", ["second", "third"]), ("a.txt", ["first"])] {
+            hv.rootView = viewer(path)
+            func visibleText() -> [String] {
+                guard let table = descendants(DiffNSTableView.self, in: hv).first else { return [] }
+                return table.coordinator?.snapshot.layout.rows.compactMap { $0.right?.text } ?? []
+            }
+            try await settle(hv, until: { visibleText() == expected }, seconds: 3)
+            XCTAssertEqual(visibleText(), expected)
+        }
+    }
+
+    func testSwitchingCommitFiles() async throws {
+        let lines = (0..<200).map { "line \($0)" }.joined(separator: "\n")
+        let repo = try await TempRepo(initialFiles: ["long.txt": lines, "short.txt": "before"])
+        try repo.write("long.txt", lines.replacingOccurrences(of: "line 100", with: "changed"))
+        try repo.write("short.txt", "after")
+        try await repo.commitAll("edit both")
+        let sha = try await repo.g("rev-parse", "HEAD").trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = DiffViewModel(repo: repo.repo, source: .commit(sha: sha, path: "long.txt"))
+        let (window, hv) = host(DiffBody(model: model, embedded: false))
+        defer { window.close() }
+        try await settle(hv, until: { model.document != nil && !model.isLoading })
+        for path in ["short.txt", "long.txt", "short.txt"] {
+            let version = model.resultVersion
+            model.setSource(.commit(sha: sha, path: path))
+            try await settle(hv, until: { model.resultVersion > version && !model.isLoading }, seconds: 5)
+            let table = try XCTUnwrap(descendants(DiffNSTableView.self, in: hv).first)
+            let layout = try XCTUnwrap(model.layout)
+            XCTAssertEqual(model.sideB.path, path)
+            XCTAssertEqual(table.numberOfRows, layout.displayItems(expanded: model.expanded).count)
+        }
+    }
+
     func testDiffRecyclesRowsAndScrollsToTheCurrentChange() async throws {
         let (r, model) = try await bigDiff()
         defer { _ = r }

@@ -535,12 +535,10 @@ private struct RepositoryPrompts: View {
             .sheet(item: $store.interactiveRebaseRequest) { request in
                 InteractiveRebaseSheet(store: store, request: request)
             }
-            .onChange(of: store.diffRequest) { _, source in
-                guard let source else { return }
-                let showBlame = store.diffRequestShowBlame
-                store.diffRequestShowBlame = false
-                openWindow(id: "diff", value: DiffWindowRequest(repoPath: store.repo.url.path, source: source, showBlame: showBlame))
+            .onChange(of: store.diffRequest) { _, request in
+                guard let request else { return }
                 store.diffRequest = nil
+                openWindow(id: "diff", value: request)
             }
             .onChange(of: store.compareRequest) { _, request in
                 guard let request else { return }

@@ -40,13 +40,23 @@ struct GraphApp: App {
 
         WindowGroup("Diff", id: "diff", for: DiffWindowRequest.self) { $request in
             if let request {
-                DiffWindow(request: request)
-                    .modifier(CloseWindowOnEscape())
-                    .environment(\.appearance, appearance.snapshot)
-                    .overlay(alignment: .bottom) {
-                        ZoomHUDOverlay(message: appearance.zoomHUDMessage)
+                Group {
+                    if request.showsFile, case .commit(let sha, _) = request.source {
+                        SnapshotWindow(repo: GitRepository(url: URL(fileURLWithPath: request.repoPath)),
+                                       sha: sha, path: request.source.path) { path in
+                            $request.wrappedValue = .file(repoPath: request.repoPath, sha: sha, path: path)
+                        }
+                    } else {
+                        DiffWindow(request: request) { $request.wrappedValue = $0 }
                     }
-                    .animation(.easeOut(duration: 0.16), value: appearance.zoomHUDMessage)
+                }
+                .background(PreviewWindowFocus())
+                .modifier(CloseWindowOnEscape())
+                .environment(\.appearance, appearance.snapshot)
+                .overlay(alignment: .bottom) {
+                    ZoomHUDOverlay(message: appearance.zoomHUDMessage)
+                }
+                .animation(.easeOut(duration: 0.16), value: appearance.zoomHUDMessage)
             }
         }
         .defaultSize(width: 1400, height: 860)
@@ -90,6 +100,31 @@ extension View {
                 .frame(width: 0, height: 0)
                 .opacity(0)
                 .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Keep a newly presented preview in the workspace's Space. Only correct focus
+/// during initial attachment, never when navigating files or switching apps.
+private struct PreviewWindowFocus: NSViewRepresentable {
+    func makeNSView(context: Context) -> Attachment { Attachment() }
+    func updateNSView(_ view: Attachment, context: Context) {}
+
+    final class Attachment: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, let workspace = WorkspaceStore.shared.window, window !== workspace else { return }
+            if workspace.styleMask.contains(.fullScreen), !window.styleMask.contains(.fullScreen) {
+                var behavior = window.collectionBehavior
+                behavior.subtract([.fullScreenPrimary, .fullScreenNone])
+                behavior.insert(.fullScreenAuxiliary)
+                window.collectionBehavior = behavior
+            }
+            DispatchQueue.main.async { [weak self, weak window, weak workspace] in
+                guard let window, let workspace, self?.window === window, window.isVisible,
+                      NSApp.isActive, NSApp.keyWindow === workspace, window.canBecomeKey else { return }
+                window.makeKeyAndOrderFront(nil)
+            }
         }
     }
 }

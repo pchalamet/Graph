@@ -13,6 +13,8 @@ private struct DiffWindowActionsKey: FocusedValueKey {
 }
 
 struct DiffWindowCommandActions {
+    var isFilePreview = false
+    let showCommitFiles: Bool
     let currentMode: DiffViewMode
     let setMode: @MainActor (DiffViewMode) -> Void
     let toggleHistory: @MainActor () -> Void
@@ -206,6 +208,12 @@ struct ViewCommands: Commands {
     @AppStorage(WorkspaceSettings.showTabBarKey) private var showTabBar = WorkspaceSettings.showTabBarDefault
     @AppStorage(CommitInspectorStyle.storageKey) private var inspectorStyleRaw = CommitInspectorStyle.rightPanel.rawValue
 
+    private var filterTitle: String {
+        guard let diffActions else { return "Filter Sidebar…" }
+        if diffActions.isFilePreview { return "Filter Files…" }
+        return diffActions.showCommitFiles ? "Filter Changed Files…" : "Filter File History…"
+    }
+
     private static func key(_ item: SidebarItem) -> KeyEquivalent {
         KeyEquivalent(item.shortcutDigit!)
     }
@@ -275,6 +283,7 @@ struct ViewCommands: Commands {
                 if let diffActions { diffActions.setMode(.sideBySide) }
                 else { store?.sidebarSelection = .history }
             }
+            .disabled(diffActions?.isFilePreview == true)
             .keyboardShortcut(diffActions != nil ? "1" : Self.key(.history))
             .disabled(diffActions == nil && store == nil)
 
@@ -282,6 +291,7 @@ struct ViewCommands: Commands {
                 if let diffActions { diffActions.setMode(.blocks) }
                 else { store?.sidebarSelection = .changes }
             }
+            .disabled(diffActions?.isFilePreview == true)
             .keyboardShortcut(diffActions != nil ? "2" : Self.key(.changes))
             .disabled(diffActions == nil && store == nil)
 
@@ -289,6 +299,7 @@ struct ViewCommands: Commands {
                 if let diffActions { diffActions.setMode(.unified) }
                 else { store?.sidebarSelection = .conflicts }
             }
+            .disabled(diffActions?.isFilePreview == true)
             .keyboardShortcut(diffActions != nil ? "3" : Self.key(.conflicts))
             .disabled(diffActions == nil && (store?.status.conflicted.isEmpty ?? true))
 
@@ -311,7 +322,7 @@ struct ViewCommands: Commands {
             .keyboardShortcut("f")
             .disabled(diffActions == nil && store == nil)
 
-            Button(diffActions != nil ? "Filter File History…" : "Filter Sidebar…") {
+            Button(filterTitle) {
                 if let diffActions { diffActions.focusFilter() }
                 else { workspace?.focusSidebarFilter() }
             }
@@ -335,7 +346,7 @@ struct ViewCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(!(store?.isShowingHistory ?? false) || !(store?.hasSelectedCommit ?? false))
 
-            Button("Comparison Info") { diffActions?.toggleInfo() }
+            Button(diffActions?.isFilePreview == true ? "File and Commit Info" : "Comparison Info") { diffActions?.toggleInfo() }
                 .keyboardShortcut("i")
                 .disabled(diffActions == nil)
 

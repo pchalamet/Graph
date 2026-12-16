@@ -281,9 +281,7 @@ final class RepositoryStore {
     }
 
     /// Diff window request (opened from history / changes).
-    var diffRequest: DiffSource?
-    /// Whether the next standalone diff window opens with Blame annotations active.
-    var diffRequestShowBlame = false
+    var diffRequest: DiffWindowRequest?
     /// Multi-file comparison window request (opened from history / sidebar).
     var compareRequest: CompareRequest?
 
@@ -542,8 +540,7 @@ final class RepositoryStore {
     }
 
     func openDiff(_ source: DiffSource, showBlame: Bool = false) {
-        diffRequestShowBlame = showBlame
-        diffRequest = source
+        diffRequest = DiffWindowRequest(repoPath: repo.url.path, source: source, showBlame: showBlame)
     }
 
     /// Switches to the Commit Graph and selects/scrolls to `sha`, warning if it isn't in loaded history.

@@ -225,7 +225,7 @@ struct DiffBody: View {
             ContentUnavailableView(a.exists || b.exists ? "Empty File" : "No Content", systemImage: "doc",
                                    description: Text(emptyDescription(a: a, b: b)))
         } else {
-            DiffRowsView(model: model, document: doc)
+            DiffRowsView(model: model, document: doc, version: model.resultVersion)
                 .overlay(alignment: .top) {
                     if doc.isIdentical {
                         Label("No differences between A and B", systemImage: "equal.circle")
@@ -253,13 +253,15 @@ struct DiffBody: View {
 struct DiffRowsView: View {
     let model: DiffViewModel
     let document: DiffDocument
+    let version: Int
+    var isFilePreview = false
     @Environment(\.appearance) private var appearance
 
     var body: some View {
         let mode = model.mode
         let metrics = DiffMetrics(document: document, appearance: appearance)
         let blameWidth: CGFloat = model.showBlame ? DiffMetrics.blameGutterWidth : 0
-        let snapshot = DiffTableSnapshot(document: document, version: model.resultVersion, mode: mode,
+        let snapshot = DiffTableSnapshot(document: document, version: version, mode: mode,
                                          expanded: model.expanded, wrap: model.wrapLines,
                                          horizontalOffset: model.horizontalOffset, currentChange: model.currentChange,
                                          scrollRequest: model.scrollRequest,
@@ -269,6 +271,7 @@ struct DiffRowsView: View {
                                          findResult: model.findResult, activeMatch: model.activeFindMatch,
                                          rowScrollTarget: model.rowScrollTarget,
                                          selectedLines: model.selectedLines,
+                                         isFilePreview: isFilePreview,
                                          showBlame: model.showBlame,
                                          blameDocument: model.blameDocument,
                                          blameDates: model.blameDates,

@@ -19,6 +19,7 @@ struct DiffTableSnapshot {
     var activeMatch: DiffSearchMatch? = nil
     var rowScrollTarget: DiffViewModel.RowScrollTarget? = nil
     var selectedLines: Set<HunkLineTarget> = []
+    var isFilePreview = false
     var showBlame: Bool = false
     var blameDocument: BlameDocument? = nil
     var blameDates: [String: String] = [:]
@@ -186,7 +187,9 @@ struct DiffTableView: NSViewRepresentable {
             snapshot = new
             guard table != nil else { return }
 
-            let newDocument = modelChanged || old.version != new.version
+            // SwiftUI can deliver a new document at a version already seen by this table.
+            // Row and fold indices must always belong to the exact document being drawn.
+            let newDocument = modelChanged || old.document.id != new.document.id || old.version != new.version
             let blameLayoutChanged = old.showBlame != new.showBlame || old.blameTargetSide != new.blameTargetSide
             let appearanceChanged = old.appearance != new.appearance
             if newDocument || old.mode != new.mode || old.wrap != new.wrap || blameLayoutChanged || appearanceChanged {
@@ -257,7 +260,7 @@ struct DiffTableView: NSViewRepresentable {
         /// Reconfigures the rows that exist; cells whose inputs did not change do not redraw.
         private func refreshVisibleRows() {
             table?.enumerateAvailableRowViews { [weak self] rowView, position in
-                guard let self, position < self.items.count else { return }
+                guard let self, self.items.items.indices.contains(position) else { return }
                 switch rowView.view(atColumn: 0) {
                 case let cell as DiffCodeCellView: self.configure(cell, at: position)
                 case let cell as DiffFoldCellView: self.configure(cell, at: position)
@@ -293,7 +296,8 @@ struct DiffTableView: NSViewRepresentable {
         func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
         func tableView(_ tableView: NSTableView, heightOfRow position: Int) -> CGFloat {
-            switch items[position] {
+            guard items.items.indices.contains(position) else { return DiffMetrics.foldHeight }
+            return switch items[position] {
             case .collapsed: DiffMetrics.foldHeight
             case .row(let i): style.rowHeight(snapshot.layout.rows[i], wrapColumns: wrapColumns)
             }
@@ -307,6 +311,7 @@ struct DiffTableView: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row position: Int) -> NSView? {
+            guard items.items.indices.contains(position) else { return nil }
             switch items[position] {
             case .collapsed:
                 let cell = tableView.makeView(withIdentifier: DiffFoldCellView.reuseIdentifier, owner: nil) as? DiffFoldCellView
@@ -692,11 +697,11 @@ struct DiffTableView: NSViewRepresentable {
                 onRevealInGraph: { sha in
                     WorkspaceStore.shared.revealCommit(sha, inRepoPath: repo.url.path)
                 },
-                onCompareWithPrevious: { [weak model] sha, filename in
+                onCompareWithPrevious: snapshot.isFilePreview ? nil : { [weak model] sha, filename in
                     guard let model else { return }
                     model.compareWithPrevious(sha: sha, path: filename.isEmpty ? model.sideB.path : filename)
                 },
-                onBlamePriorCommit: { [weak model] priorSHA, priorPath in
+                onBlamePriorCommit: snapshot.isFilePreview ? nil : { [weak model] priorSHA, priorPath in
                     model?.blamePriorCommit(sha: priorSHA, path: priorPath)
                 },
                 onDismiss: { [weak pop] in

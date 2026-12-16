@@ -12,7 +12,7 @@ struct CommitPanelCallbacks {
     let onClose: () -> Void
     let onCopySHA: (String) -> Void
     let onSelectParent: (String) -> Void
-    let onOpenFileDiff: (String, String) -> Void
+    let browser: CommitBrowser?
     let onToggleFilesViewMode: () -> Void
     let onSwitchToRightPanel: () -> Void
 }
@@ -43,7 +43,13 @@ final class BottomCommitDetailView: NSView {
 
     // Right pane: header + floating Liquid Glass action capsule + virtualized changed files well.
     private let rightContainer = FlippedContainerView()
-    private let filesHeaderTitle = NSTextField(labelWithString: "Changed Files")
+    let filesHeaderTitle = NSTextField(labelWithString: "Changed Files")
+    let snapshotButton: RowControlButton
+    private var showingSnapshot = false
+    private var snapshotTask: Task<Void, Never>?
+    private var snapshot: CommitSnapshot?
+    private var snapshotRows: [CommitFileDisplayRow] = []
+    private var collapsedFolders = Set<String>()
     private let filesAdditionsLabel = NSTextField(labelWithString: "")
     private let filesDeletionsLabel = NSTextField(labelWithString: "")
 
@@ -68,6 +74,7 @@ final class BottomCommitDetailView: NSView {
         let iconFont = NSFont.systemFont(ofSize: AppFont.control.size, weight: .regular)
         let closeFont = NSFont.systemFont(ofSize: AppFont.heading.size, weight: .regular)
         copyButton = RowControlButton(title: "", symbol: "doc.on.doc", font: iconFont, symbolWeight: .regular, color: .tertiaryLabelColor)
+        snapshotButton = RowControlButton(title: "", symbol: "folder", font: iconFont, symbolWeight: .regular, color: .tertiaryLabelColor)
         viewModeButton = RowControlButton(title: "", symbol: CommitFilesViewMode.tree.symbol, font: iconFont, symbolWeight: .regular, color: .tertiaryLabelColor)
         rightPanelButton = RowControlButton(title: "", symbol: "sidebar.right", font: iconFont, symbolWeight: .regular, color: .tertiaryLabelColor)
         closeButton = RowControlButton(title: "", symbol: "xmark.circle.fill", font: closeFont, symbolWeight: .regular, color: .tertiaryLabelColor)
@@ -82,6 +89,7 @@ final class BottomCommitDetailView: NSView {
     }
 
     deinit {
+        snapshotTask?.cancel()
         copyFeedbackTask?.cancel()
     }
 
@@ -124,7 +132,7 @@ final class BottomCommitDetailView: NSView {
 
         // Floating Liquid Glass action capsule
         rightContainer.addSubview(actionCapsule)
-        for btn in [copyButton, viewModeButton, rightPanelButton, closeButton] {
+        for btn in [copyButton, viewModeButton, snapshotButton, rightPanelButton, closeButton] {
             btn.hoverColor = .labelColor
             btn.target = self
             actionCapsule.addSubview(btn)
@@ -132,6 +140,7 @@ final class BottomCommitDetailView: NSView {
         copyButton.action = #selector(handleCopySHA)
         copyButton.toolTip = "Copy Commit SHA (⇧⌘C)"
 
+        snapshotButton.action = #selector(toggleSnapshot)
         viewModeButton.action = #selector(handleToggleViewMode)
         viewModeButton.toolTip = "Toggle Tree / List View"
 
@@ -204,12 +213,19 @@ final class BottomCommitDetailView: NSView {
         filesViewMode: CommitFilesViewMode,
         callbacks: CommitPanelCallbacks
     ) {
+        let snapshotChanged = currentCommitID != row.id || self.callbacks?.browser?.repo.url != callbacks.browser?.repo.url
         self.callbacks = callbacks
         let commitChanged = currentCommitID != row.id || currentRow != row
         let columnsChanged = self.columns != columns
         let filesChanged = self.filesState != filesState || self.filesViewMode != filesViewMode
 
         currentCommitID = row.id
+        if snapshotChanged {
+            snapshotTask?.cancel()
+            snapshot = nil
+            snapshotRows = []
+            collapsedFolders.removeAll()
+        }
         currentRow = row
         self.columns = columns
         self.filesState = filesState
@@ -238,14 +254,88 @@ final class BottomCommitDetailView: NSView {
             needsLayout = true
         }
 
-        if filesChanged || commitChanged {
+        if filesChanged || commitChanged || snapshotChanged {
             updateViewModeButton()
-            updateFilesPane()
+            if !showingSnapshot || snapshotChanged { updateTree() }
         }
 
         if columnsChanged {
             needsLayout = true
         }
+    }
+
+    @objc private func toggleSnapshot() {
+        showingSnapshot.toggle()
+        updateTree()
+    }
+
+    private func updateTree() {
+        let action = showingSnapshot ? "Show Changed Files" : "Show File Tree"
+        snapshotButton.toolTip = action
+        snapshotButton.setAccessibilityLabel(action)
+        snapshotButton.image = NSImage(systemSymbolName: showingSnapshot ? "plusminus" : "folder", accessibilityDescription: action)?
+            .withSymbolConfiguration(.init(pointSize: AppFont.control.size, weight: .regular))
+        snapshotTask?.cancel()
+        filesAdditionsLabel.isHidden = showingSnapshot
+        filesDeletionsLabel.isHidden = showingSnapshot
+        viewModeButton.isHidden = showingSnapshot
+        needsLayout = true
+        guard showingSnapshot else {
+            updateFilesPane()
+            return
+        }
+        filesHeaderTitle.stringValue = "File Tree"
+        guard let browser = callbacks?.browser, let sha = currentCommitID else { return }
+        if snapshot != nil {
+            showSnapshot()
+            return
+        }
+        showStatus("Loading file tree…", loading: true)
+        snapshotTask = Task { [weak self] in
+            do {
+                let tree = try await browser.repo.snapshot(sha)
+                let rows = await CommitFileDisplayRow.snapshotRows(for: tree)
+                guard !Task.isCancelled, let self else { return }
+                self.snapshot = tree
+                self.snapshotRows = rows
+                self.showSnapshot()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.showStatus(error.localizedDescription)
+            }
+        }
+    }
+
+    private func showSnapshot(resetScroll: Bool = true) {
+        guard !snapshotRows.isEmpty else {
+            showStatus("Empty repository tree")
+            return
+        }
+        let rows = collapsedFolders.isEmpty ? snapshotRows : CommitFileDisplayRow.visibleRows(snapshotRows, collapsing: collapsedFolders)
+        showRows(rows, resetScroll: resetScroll)
+    }
+
+    private func showStatus(_ message: String, loading: Bool = false) {
+        displayRows = []
+        filesTableView.reloadData()
+        filesScrollView.isHidden = true
+        filesStatusStack.isHidden = false
+        if loading { loadingSpinner.startAnimation(nil) } else { loadingSpinner.stopAnimation(nil) }
+        statusMessageLabel.stringValue = message
+        needsLayout = true
+    }
+
+    private func showRows(_ rows: [CommitFileDisplayRow], resetScroll: Bool = true) {
+        displayRows = rows
+        filesStatusStack.isHidden = true
+        loadingSpinner.stopAnimation(nil)
+        filesScrollView.isHidden = false
+        filesTableView.reloadData()
+        if resetScroll {
+            filesScrollView.contentView.scroll(to: .zero)
+            filesScrollView.reflectScrolledClipView(filesScrollView.contentView)
+        }
+        needsLayout = true
     }
 
     private func updateViewModeButton() {
@@ -257,29 +347,14 @@ final class BottomCommitDetailView: NSView {
     }
 
     private func updateFilesPane() {
+        filesHeaderTitle.stringValue = "Changed Files"
+        filesAdditionsLabel.stringValue = ""
+        filesDeletionsLabel.stringValue = ""
         switch filesState {
         case .loading:
-            displayRows = []
-            filesTableView.reloadData()
-            filesHeaderTitle.stringValue = "Changed Files"
-            filesAdditionsLabel.stringValue = ""
-            filesDeletionsLabel.stringValue = ""
-            filesScrollView.isHidden = true
-            filesStatusStack.isHidden = false
-            loadingSpinner.startAnimation(nil)
-            statusMessageLabel.stringValue = "Loading files…"
-
+            showStatus("Loading files…", loading: true)
         case .failed(let message):
-            displayRows = []
-            filesTableView.reloadData()
-            filesHeaderTitle.stringValue = "Changed Files"
-            filesAdditionsLabel.stringValue = ""
-            filesDeletionsLabel.stringValue = ""
-            filesScrollView.isHidden = true
-            filesStatusStack.isHidden = false
-            loadingSpinner.stopAnimation(nil)
-            statusMessageLabel.stringValue = message
-
+            showStatus(message)
         case .loaded(let files):
             filesHeaderTitle.stringValue = "Changed Files (\(files.count))"
             let additions = files.reduce(0) { $0 + $1.additions }
@@ -288,23 +363,11 @@ final class BottomCommitDetailView: NSView {
             filesDeletionsLabel.stringValue = deletions > 0 ? "−\(deletions)" : ""
 
             if files.isEmpty {
-                displayRows = []
-                filesTableView.reloadData()
-                filesScrollView.isHidden = true
-                filesStatusStack.isHidden = false
-                loadingSpinner.stopAnimation(nil)
-                statusMessageLabel.stringValue = "No file changes"
+                showStatus("No file changes")
             } else {
-                displayRows = CommitFileDisplayRow.build(from: files, mode: filesViewMode)
-                filesStatusStack.isHidden = true
-                loadingSpinner.stopAnimation(nil)
-                filesScrollView.isHidden = false
-                filesTableView.reloadData()
-                filesScrollView.contentView.scroll(to: .zero)
-                filesScrollView.reflectScrolledClipView(filesScrollView.contentView)
+                showRows(CommitFileDisplayRow.build(from: files, mode: filesViewMode))
             }
         }
-        needsLayout = true
     }
 
     // MARK: Layout
@@ -345,7 +408,7 @@ final class BottomCommitDetailView: NSView {
         // Right pane header: title + stats on left, floating Liquid Glass action capsule on right.
         let topPad: CGFloat = 8
         let rightHeaderH = Self.rightHeaderHeight
-        let capsuleButtons = [copyButton, viewModeButton, rightPanelButton, closeButton]
+        let capsuleButtons = [copyButton, viewModeButton, snapshotButton, rightPanelButton, closeButton].filter { !$0.isHidden }
         let btnW: CGFloat = 22
         let btnH: CGFloat = 22
         let capsulePadX: CGFloat = 0
@@ -397,7 +460,7 @@ final class BottomCommitDetailView: NSView {
 
         filesStatusStack.frame = CGRect(x: 0, y: 0, width: rightW, height: wellH)
         let spinnerSize: CGFloat = 14
-        let showSpinner = !loadingSpinner.isHidden && filesState == .loading
+        let showSpinner = !loadingSpinner.isHidden
         statusMessageLabel.sizeToFit()
         let msgW = min(ceil(statusMessageLabel.frame.width), max(0, rightW - 24 - (showSpinner ? spinnerSize + 6 : 0)))
         let msgH = max(15, ceil(statusMessageLabel.frame.height))
@@ -453,8 +516,18 @@ final class BottomCommitDetailView: NSView {
 
     private func handleFileRowClick(_ row: Int) {
         guard let sha = currentCommitID, displayRows.indices.contains(row) else { return }
-        if case .file(let file, _, _, _) = displayRows[row] {
-            callbacks?.onOpenFileDiff(sha, file.path)
+        switch displayRows[row] {
+        case .folder(_, let path, _):
+            guard showingSnapshot else { return }
+            if !collapsedFolders.insert(path).inserted { collapsedFolders.remove(path) }
+            showSnapshot(resetScroll: false)
+        case .file(let file, _, _, _):
+            if showingSnapshot {
+                guard snapshot?.submodules[file.path] == nil else { return }
+                callbacks?.browser?.openFile(sha, file.path)
+            } else {
+                callbacks?.browser?.diff(sha, file.path)
+            }
         }
     }
 
@@ -464,6 +537,9 @@ final class BottomCommitDetailView: NSView {
         case .folder(_, let fullPath, _):
             return fullPath
         case .file(let file, _, _, _):
+            if showingSnapshot, let oid = snapshot?.submodules[file.path] {
+                return "\(file.path) · Submodule \(oid)"
+            }
             return file.oldPath.map { "\($0) → \(file.path)" } ?? file.path
         }
     }
@@ -490,7 +566,15 @@ extension BottomCommitDetailView: NSTableViewDataSource, NSTableViewDelegate {
             cell.identifier = InlineCommitFileCellView.reuseIdentifier
         }
         let isHovered = filesTableView.hoveredRowIndex == row
-        cell.configure(displayRows[row], showDirectory: filesViewMode == .list, isHovered: isHovered)
+        let item = displayRows[row]
+        var symbol: String?
+        if showingSnapshot, case .file(let file, _, _, _) = item {
+            if snapshot?.submodules[file.path] != nil { symbol = "shippingbox" }
+            else if snapshot?.links.contains(file.path) == true { symbol = "link" }
+            else { symbol = "doc" }
+        }
+        cell.configure(item, showDirectory: !showingSnapshot && filesViewMode == .list,
+                       isHovered: isHovered, snapshotSymbol: symbol)
         return cell
     }
 
@@ -1005,12 +1089,27 @@ final class InlineCommitFilesTableView: NSTableView, NSViewToolTipOwner {
         setHoveredRow(-1)
     }
 
+    // Route clicks on the drawn cells and the whitespace to the same row handler,
+    // including the click that brings the repository window back to the front.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit is InlineCommitFileCellView || hit is InlineFileTableRowView ? self : hit
+    }
+
+    private var pressedRow = -1
+
     override func mouseDown(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
-        let r = row(at: pt)
-        if r >= 0 {
-            onClickRow?(r)
-        }
+        pressedRow = row(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { pressedRow = -1 }
+        // Finish the workspace click before presenting another key window.
+        let point = convert(event.locationInWindow, from: nil)
+        guard pressedRow >= 0, visibleRect.contains(point), row(at: point) == pressedRow else { return }
+        onClickRow?(pressedRow)
     }
 
     private func setHoveredRow(_ next: Int) {
@@ -1056,6 +1155,7 @@ final class InlineCommitFileCellView: NSView {
         .withSymbolConfiguration(folderSymbolConfig)
 
     private var item: CommitFileDisplayRow?
+    private var snapshotSymbol: String?
     private var showDirectory = false
     private var isHovered = false
 
@@ -1089,13 +1189,14 @@ final class InlineCommitFileCellView: NSView {
         }
     }
 
-    func configure(_ item: CommitFileDisplayRow, showDirectory: Bool, isHovered: Bool) {
-        if self.item == item && self.showDirectory == showDirectory && self.isHovered == isHovered {
+    func configure(_ item: CommitFileDisplayRow, showDirectory: Bool, isHovered: Bool, snapshotSymbol: String? = nil) {
+        if self.item == item && self.snapshotSymbol == snapshotSymbol && self.showDirectory == showDirectory && self.isHovered == isHovered {
             return
         }
         let wasFile: Bool = { if case .file = self.item { return true }; return false }()
         let isFile: Bool = { if case .file = item { return true }; return false }()
         self.item = item
+        self.snapshotSymbol = snapshotSymbol
         self.showDirectory = showDirectory
         self.isHovered = isHovered
         if wasFile != isFile {
@@ -1144,7 +1245,17 @@ final class InlineCommitFileCellView: NSView {
 
             // Status badge: the shared solid FileStatusBadge, as in the inspector and Changes list.
             let badgeSize = FileStatusBadge.side
-            FileStatusBadge.draw(file.status, at: CGPoint(x: indentX, y: floor((h - badgeSize) * 0.5)), in: ctx)
+            if let snapshotSymbol {
+                let icon = NSImage(systemSymbolName: snapshotSymbol, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(Self.folderSymbolConfig)?
+                    .withSymbolConfiguration(.init(paletteColors: [.secondaryLabelColor]))
+                if let icon {
+                    let size = icon.size
+                    icon.draw(in: CGRect(x: indentX + (badgeSize - size.width) / 2, y: floor((h - size.height) / 2), width: size.width, height: size.height))
+                }
+            } else {
+                FileStatusBadge.draw(file.status, at: CGPoint(x: indentX, y: floor((h - badgeSize) * 0.5)), in: ctx)
+            }
 
             // Right-aligned +/- stats
             var rightEdge = w - 10

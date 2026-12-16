@@ -536,6 +536,89 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         XCTAssertEqual(isSelected(13), false)
     }
 
+    func testBottomPanelSwitchesBetweenChangesAndSnapshot() async throws {
+        let temp = try await TempRepo(initialFiles: ["src/nested/file.txt": "before", "README.md": "unchanged"])
+        try temp.write("src/nested/file.txt", "after")
+        try await temp.commitAll("edit nested file")
+        let head = try await temp.repo.commit("HEAD")
+        let commit = try XCTUnwrap(head)
+        let history = HistoryModel.build(commits: [commit], head: commit.id, paletteSize: Palette.lanes.count)
+        let panel = BottomCommitDetailView(frame: NSRect(x: 0, y: 0, width: 900, height: 300))
+        let callbacks = CommitPanelCallbacks(
+            onClose: {}, onCopySHA: { _ in }, onSelectParent: { _ in },
+            browser: CommitBrowser(store: RepositoryStore(repo: temp.repo)),
+            onToggleFilesViewMode: {}, onSwitchToRightPanel: {}
+        )
+        panel.configure(row: history.rows[0],
+                        columns: ColumnLayout(showGraph: true, graphWidth: 70, showDate: true, showAuthor: true),
+                        filesState: .loaded(try await temp.repo.commitFiles(commit.id)),
+                        filesViewMode: .tree, callbacks: callbacks)
+        panel.layoutSubtreeIfNeeded()
+        XCTAssertNil(findView(ofType: NSSegmentedControl.self, in: panel))
+        let table = try XCTUnwrap(findView(ofType: InlineCommitFilesTableView.self, in: panel))
+        let button = panel.snapshotButton
+        XCTAssertEqual(panel.filesHeaderTitle.stringValue, "Changed Files (1)")
+        XCTAssertEqual(button.toolTip, "Show File Tree")
+        XCTAssertNotNil(button.image)
+        XCTAssertFalse(table.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(table.numberOfRows, 2)
+        XCTAssertTrue(button.sendAction(button.action, to: button.target))
+        XCTAssertEqual(panel.filesHeaderTitle.stringValue, "File Tree")
+        XCTAssertEqual(button.toolTip, "Show Changed Files")
+        XCTAssertNotNil(button.image)
+        for _ in 0..<200 where table.numberOfRows != 3 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(table.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(table.numberOfRows, 3, "The same table should include the unchanged README")
+        table.onClickRow?(0)
+        XCTAssertEqual(table.numberOfRows, 2, "Collapsing the folder leaves the README visible")
+        table.onClickRow?(0)
+        XCTAssertEqual(table.numberOfRows, 3)
+        XCTAssertTrue(button.sendAction(button.action, to: button.target))
+        XCTAssertEqual(panel.filesHeaderTitle.stringValue, "Changed Files (1)")
+        XCTAssertEqual(table.numberOfRows, 2, "Changes should retain the compressed folder and its file")
+    }
+
+    func testFileRowAcceptsFirstClickAcrossItsWidth() throws {
+        let panel = BottomCommitDetailView(frame: NSRect(x: 0, y: 0, width: 900, height: 300))
+        let window = NSWindow(contentRect: panel.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = panel
+        defer { window.close() }
+        let store = RepositoryStore(repo: GitRepository(url: FileManager.default.temporaryDirectory))
+        let file = CommitFile(path: "file.txt", oldPath: nil, status: .modified, additions: 2, deletions: 1)
+        panel.configure(row: makeLinearHistory(count: 1).rows[0],
+                        columns: ColumnLayout(showGraph: true, graphWidth: 70, showDate: true, showAuthor: true),
+                        filesState: .loaded([file]), filesViewMode: .tree,
+                        callbacks: CommitPanelCallbacks(onClose: {}, onCopySHA: { _ in }, onSelectParent: { _ in },
+                                                       browser: CommitBrowser(store: store), onToggleFilesViewMode: {}, onSwitchToRightPanel: {}))
+        window.orderBack(nil)
+        panel.layoutSubtreeIfNeeded()
+        let table = try XCTUnwrap(findView(ofType: InlineCommitFilesTableView.self, in: panel))
+        let rect = table.rect(ofRow: 0)
+
+        for x in [rect.minX + 16, rect.midX, rect.maxX - 30] {
+            let point = table.convert(NSPoint(x: x, y: rect.midY), to: nil)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+                                                        timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                        eventNumber: 1, clickCount: 1, pressure: 1))
+            let hit = try XCTUnwrap(panel.hitTest(point))
+            XCTAssertTrue(hit === table)
+            XCTAssertTrue(hit.acceptsFirstMouse(for: event))
+            hit.mouseDown(with: event)
+            XCTAssertNil(store.diffRequest)
+            let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [],
+                                                     timestamp: 0.1, windowNumber: window.windowNumber, context: nil,
+                                                     eventNumber: 2, clickCount: 1, pressure: 0))
+            hit.mouseUp(with: up)
+            let request = try XCTUnwrap(store.diffRequest)
+            XCTAssertEqual(request.source.path, file.path)
+            XCTAssertTrue(request.showCommitFiles)
+            store.diffRequest = nil
+        }
+    }
+
     func testBottomPanelStaysPinnedWhileHistoryScrolls() throws {
         let history = makeLinearHistory(count: 2000)
         let cols = ColumnLayout(showGraph: true, graphWidth: 70, showDate: true, showAuthor: true)
