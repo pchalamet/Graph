@@ -24,11 +24,15 @@ struct CommitDetailView: View {
                 header
                 if !badges.isEmpty { refsRow }
                 message
+                Divider()
+                    .opacity(0.5)
+                    .padding(.horizontal, 2)
                 fileSection
             }
             .padding(12)
         }
-        .background(Palette.surface)
+        // A transparent scroll view exposes the inspector's gray material.
+        .background(Color(nsColor: .textBackgroundColor))
         .task(id: commit.id) { await loadFiles() }
     }
 
@@ -101,8 +105,7 @@ struct CommitDetailView: View {
                 }
             }
         }
-        .padding(12)
-        .glassCard(cornerRadius: Radius.panel)
+        .padding(.horizontal, 2)
     }
 
     private func labeled<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
