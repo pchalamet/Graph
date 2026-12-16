@@ -69,6 +69,12 @@ enum Palette {
     /// no separate opaque "editor" layer.
     static let surface = Color.clear
 
+    /// A subtle contrast with the history table in either appearance.
+    static let commitDetailBackground = NSColor(name: nil) { _ in
+        let base = NSColor.textBackgroundColor
+        return base.blended(withFraction: 0.035, of: .labelColor)?.withAlphaComponent(1) ?? base
+    }
+
     // Tints are adaptive: stronger in light mode, restrained in dark mode so a warm
     // colour like yellow never turns into a muddy brown block over the dark window.
     static let additionBG = adaptive(addition, light: 0.16, dark: 0.13)

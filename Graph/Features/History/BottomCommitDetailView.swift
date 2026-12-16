@@ -94,7 +94,12 @@ final class BottomCommitDetailView: NSView {
     }
 
     override var isFlipped: Bool { true }
-    override var isOpaque: Bool { false }
+    override var isOpaque: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Palette.commitDetailBackground.setFill()
+        dirtyRect.fill()
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size

@@ -32,8 +32,7 @@ struct CommitDetailView: View {
             }
             .padding(12)
         }
-        // A transparent scroll view exposes the inspector's gray material.
-        .background(Color(nsColor: .textBackgroundColor))
+        .background(Color(nsColor: Palette.commitDetailBackground))
         .task(id: commit.id) { await loadFiles() }
     }
 
