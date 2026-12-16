@@ -331,15 +331,17 @@ final class BottomCommitDetailView: NSView {
     }
 
     private func showRows(_ rows: [CommitFileDisplayRow], resetScroll: Bool = true) {
+        // Reset while the old document still spans the scrolled viewport. Reloading
+        // a shorter list first can leave AppKit laying out rows beyond its end.
+        if resetScroll {
+            filesScrollView.contentView.scroll(to: .zero)
+            filesScrollView.reflectScrolledClipView(filesScrollView.contentView)
+        }
         displayRows = rows
         filesStatusStack.isHidden = true
         loadingSpinner.stopAnimation(nil)
         filesScrollView.isHidden = false
         filesTableView.reloadData()
-        if resetScroll {
-            filesScrollView.contentView.scroll(to: .zero)
-            filesScrollView.reflectScrolledClipView(filesScrollView.contentView)
-        }
         needsLayout = true
     }
 

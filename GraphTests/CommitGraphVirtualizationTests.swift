@@ -537,13 +537,21 @@ final class CommitGraphVirtualizationTests: XCTestCase {
     }
 
     func testBottomPanelSwitchesBetweenChangesAndSnapshot() async throws {
-        let temp = try await TempRepo(initialFiles: ["src/nested/file.txt": "before", "README.md": "unchanged"])
+        var files = ["src/nested/file.txt": "before", "README.md": "unchanged"]
+        for i in 0..<100 { files["src/nested/other-\(i).txt"] = "unchanged" }
+        let temp = try await TempRepo(initialFiles: files)
+        let treeCount = files.count + 1 // One compressed folder.
         try temp.write("src/nested/file.txt", "after")
         try await temp.commitAll("edit nested file")
         let head = try await temp.repo.commit("HEAD")
         let commit = try XCTUnwrap(head)
         let history = HistoryModel.build(commits: [commit], head: commit.id, paletteSize: Palette.lanes.count)
         let panel = BottomCommitDetailView(frame: NSRect(x: 0, y: 0, width: 900, height: 300))
+        let window = NSWindow(contentRect: panel.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = panel
+        window.orderBack(nil)
+        defer { window.close() }
         let callbacks = CommitPanelCallbacks(
             onClose: {}, onCopySHA: { _ in }, onSelectParent: { _ in },
             browser: CommitBrowser(store: RepositoryStore(repo: temp.repo)),
@@ -566,18 +574,28 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         XCTAssertEqual(panel.filesHeaderTitle.stringValue, "File Tree")
         XCTAssertEqual(button.toolTip, "Show Changed Files")
         XCTAssertNotNil(button.image)
-        for _ in 0..<200 where table.numberOfRows != 3 {
+        for _ in 0..<200 where table.numberOfRows != treeCount {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertFalse(table.isHiddenOrHasHiddenAncestor)
-        XCTAssertEqual(table.numberOfRows, 3, "The same table should include the unchanged README")
+        XCTAssertEqual(table.numberOfRows, treeCount, "The same table should include the unchanged README")
         table.onClickRow?(0)
         XCTAssertEqual(table.numberOfRows, 2, "Collapsing the folder leaves the README visible")
         table.onClickRow?(0)
-        XCTAssertEqual(table.numberOfRows, 3)
+        XCTAssertEqual(table.numberOfRows, treeCount)
+        panel.layoutSubtreeIfNeeded()
+        table.scrollRowToVisible(treeCount - 1)
+        panel.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(table.visibleRect.minY, 500)
         XCTAssertTrue(button.sendAction(button.action, to: button.target))
         XCTAssertEqual(panel.filesHeaderTitle.stringValue, "Changed Files (1)")
         XCTAssertEqual(table.numberOfRows, 2, "Changes should retain the compressed folder and its file")
+        panel.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        for row in 0..<2 {
+            XCTAssertTrue(table.visibleRect.contains(table.rect(ofRow: row)))
+            XCTAssertNotNil(table.view(atColumn: 0, row: row, makeIfNecessary: false))
+        }
     }
 
     func testFileRowAcceptsFirstClickAcrossItsWidth() throws {
