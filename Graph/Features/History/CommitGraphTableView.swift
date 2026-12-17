@@ -313,7 +313,7 @@ final class CommitHistoryContainer: NSSplitView, NSSplitViewDelegate {
 
     // Keep the table mounted so returning from a preview preserves selection and scroll position.
     func showPreview(_ request: DiffWindowRequest?, browser: CommitBrowser?) {
-        guard let request, let browser, panel != nil else {
+        guard let request, let browser else {
             guard let previewHost else { return }
             previewHost.removeFromSuperview()
             self.previewHost = nil

@@ -15,11 +15,6 @@ struct CommitBrowser {
     let store: RepositoryStore
     var repo: GitRepository { store.repo }
 
-    func diff(_ sha: String, _ path: String) {
-        store.diffRequest = DiffWindowRequest(repoPath: repo.url.path, source: .commit(sha: sha, path: path),
-                                              showCommitFiles: true)
-    }
-
     func preview(_ sha: String, _ path: String, showFile: Bool) {
         store.commitPreview = showFile
             ? .file(repoPath: repo.url.path, sha: sha, path: path)
@@ -245,13 +240,14 @@ struct SnapshotView: View {
     }
 }
 
-private struct SnapshotSidebar: View {
+struct SnapshotSidebar: View {
     let repo: GitRepository
     let sha: String
-    let path: String
+    let path: String?
     let select: (String) -> Void
     let focusFilterToken: Int
     let close: () -> Void
+    var backToChanges: (() -> Void)?
     @State private var tree: CommitSnapshot?
     @State private var rows: [CommitFileDisplayRow] = []
     @State private var collapsed = Set<String>()
@@ -271,7 +267,17 @@ private struct SnapshotSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Label("File Tree", systemImage: "folder").appFont(.body, .bold).padding(12)
+            HStack {
+                if let backToChanges {
+                    Button(action: backToChanges) {
+                        Label("Changed Files", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.borderless)
+                    Spacer()
+                }
+                Label("File Tree", systemImage: "folder").appFont(.body, .bold)
+            }
+            .padding(12)
             if let failure {
                 Text(failure).padding()
             } else if let tree {
@@ -304,9 +310,9 @@ private struct SnapshotSidebar: View {
                         }
                     }
                     .listStyle(.sidebar)
-                    .onAppear { proxy.scrollTo(path, anchor: .center) }
+                    .onAppear { if let path { proxy.scrollTo(path, anchor: .center) } }
                     .onChange(of: filter) { _, value in
-                        if value.isEmpty { proxy.scrollTo(path, anchor: .center) }
+                        if value.isEmpty, let path { proxy.scrollTo(path, anchor: .center) }
                     }
                 }
             } else {

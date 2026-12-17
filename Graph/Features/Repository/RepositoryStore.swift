@@ -179,8 +179,9 @@ final class RepositoryStore {
     var showCommitInspector = false {
         didSet { if !showCommitInspector { commitPreview = nil } }
     }
-    /// Read-only preview above the bottom panel, local to this repository tab.
+    /// Read-only preview in the history area, local to this repository tab.
     var commitPreview: DiffWindowRequest?
+    var showCommitFileTree = false
     /// Lane colour of the selected commit, published by the history view for the inspector.
     var selectedCommitAccent: Color = Palette.accent
     var showNewBranchPopover = false

@@ -19,6 +19,27 @@ struct CommitDetailView: View {
     private var totalDeletions: Int { files.reduce(0) { $0 + $1.deletions } }
 
     var body: some View {
+        Group {
+            if store.showCommitFileTree {
+                SnapshotSidebar(repo: store.repo, sha: commit.id, path: store.commitPreview?.source.path,
+                                select: { browser.preview(commit.id, $0, showFile: true) },
+                                focusFilterToken: 0, close: { store.commitPreview = nil },
+                                backToChanges: toggleTree)
+                    .id(commit.id)
+            } else {
+                details
+            }
+        }
+        .background(Color(nsColor: Palette.commitDetailBackground))
+        .task(id: commit.id) { await loadFiles() }
+    }
+
+    private func toggleTree() {
+        store.commitPreview = nil
+        store.showCommitFileTree.toggle()
+    }
+
+    private var details: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
@@ -31,8 +52,6 @@ struct CommitDetailView: View {
             }
             .padding(12)
         }
-        .background(Color(nsColor: Palette.commitDetailBackground))
-        .task(id: commit.id) { await loadFiles() }
     }
 
     // MARK: Header
@@ -148,6 +167,13 @@ struct CommitDetailView: View {
                     }
                     .appFont(.detail, .medium, design: .monospaced)
                 }
+                Button(action: toggleTree) {
+                    Label("Show File Tree", systemImage: "folder")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("commit-file-tree")
+                .help("Show File Tree")
             }
             .padding(.horizontal, 2)
 
@@ -169,8 +195,10 @@ struct CommitDetailView: View {
     private func fileRow(_ file: CommitFile) -> some View {
         let name = (file.path as NSString).lastPathComponent
         let dir = (file.path as NSString).deletingLastPathComponent
+        let selected = store.commitPreview?.source.path == file.path
+        let background = selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(hoveredFile == file.id ? 0.07 : 0)
         return Button {
-            browser.diff(commit.id, file.path)
+            browser.preview(commit.id, file.path, showFile: false)
         } label: {
             HStack(spacing: 8) {
                 FileStatusBadge(status: file.status)
@@ -190,16 +218,22 @@ struct CommitDetailView: View {
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(hoveredFile == file.id ? Color.primary.opacity(0.07) : Color.clear,
+            .background(background,
                         in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("commit-diff:\(file.path)")
         .onHover { hoveredFile = $0 ? file.id : (hoveredFile == file.id ? nil : hoveredFile) }
         .help(file.oldPath.map { "\($0) → \(file.path)" } ?? file.path)
         .contextMenu {
             Button("Open Diff") {
-                browser.diff(commit.id, file.path)
+                browser.preview(commit.id, file.path, showFile: false)
+            }
+            if file.status != .deleted {
+                Button("View File at Commit") {
+                    browser.preview(commit.id, file.path, showFile: true)
+                }
             }
             Button("Show Blame") {
                 store.openDiff(.commit(sha: commit.id, path: file.path), showBlame: true)

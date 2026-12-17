@@ -166,7 +166,7 @@ struct CommitGraphView: View {
             }
             Divider()
             VStack(spacing: 0) {
-                if let preview = store.commitPreview, inspectorStyle == .bottomPanel {
+                if let preview = store.commitPreview {
                     previewHeader(preview)
                 } else {
                     columnHeader(cols)
@@ -1267,7 +1267,7 @@ private struct CommitGraphListHost: View {
                 focusListToken: focusListToken
             ),
             actions: actions,
-            preview: inspectorStyle == .bottomPanel ? store.commitPreview : nil
+            preview: store.commitPreview
         )
     }
 }
