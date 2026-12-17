@@ -114,7 +114,8 @@ struct CommitDetailView: View {
                 }
             }
         }
-        .padding(.horizontal, 2)
+        .padding(12)
+        .glassCard(cornerRadius: Radius.panel)
     }
 
     private func labeled<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {

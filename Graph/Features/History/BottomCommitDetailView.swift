@@ -414,9 +414,12 @@ final class BottomCommitDetailView: NSView {
         let rightX = bodyLeading + leftW + splitGap
         let rightW = max(0, bodyW - leftW - splitGap)
 
-        leftScrollView.frame = CGRect(x: bodyLeading, y: bodyY, width: leftW, height: bodyH)
-        let leftContentHeight = leftContentView.layoutForWidth(leftW)
-        leftContentView.frame = CGRect(x: 0, y: 0, width: leftW, height: max(bodyH, leftContentHeight))
+        // Let the shadow fade into the panel margins without moving the card or message.
+        let margin = InlineCommitMetadataView.shadowMargin
+        let scrollWidth = leftW - 6 + 2 * margin
+        leftScrollView.frame = CGRect(x: bodyLeading - margin, y: bodyY, width: scrollWidth, height: bodyH)
+        let leftContentHeight = leftContentView.layoutForWidth(scrollWidth)
+        leftContentView.frame = CGRect(x: 0, y: 0, width: scrollWidth, height: max(bodyH, leftContentHeight))
 
         splitDivider.frame = CGRect(x: dividerX, y: bodyY + 12, width: 1, height: max(0, bodyH - 24))
         rightContainer.frame = CGRect(x: rightX, y: bodyY, width: rightW, height: bodyH)
@@ -669,6 +672,23 @@ final class InlineCommitMetadataView: NSView {
     private static let avatarSize: CGFloat = 34
     private static let labelColumnWidth: CGFloat = 52
 
+    static let shadowMargin: CGFloat = 12
+
+    private final class MetadataCard: NSView {
+        override var isFlipped: Bool { true }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.25, dy: 0.25),
+                                    xRadius: Radius.panel, yRadius: Radius.panel)
+            NSColor.textBackgroundColor.setFill()
+            path.fill()
+            NSColor.separatorColor.setStroke()
+            path.lineWidth = 0.5
+            path.stroke()
+        }
+    }
+
+    private let card = MetadataCard()
     private let avatarView = InlineAvatarView()
     private let authorNameLabel = InlineCommitMetadataView.makeSingleLineLabel(
         font: .systemFont(ofSize: AppFont.subtitle.size, weight: .semibold),
@@ -709,9 +729,19 @@ final class InlineCommitMetadataView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         commitCaptionLabel.stringValue = "Commit"
-        for view in [avatarView, authorNameLabel, dateLabel, divider, commitCaptionLabel, shaChip, parentCaptionLabel, subjectLabel, bodyLabel] {
-            addSubview(view)
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.075)
+        shadow.shadowBlurRadius = 8
+        // The metadata view is flipped, so positive Y falls below the card.
+        shadow.shadowOffset = CGSize(width: 0, height: 4)
+        card.wantsLayer = true
+        card.shadow = shadow
+        addSubview(card)
+        for view in [avatarView, authorNameLabel, dateLabel, divider, commitCaptionLabel, shaChip, parentCaptionLabel] {
+            card.addSubview(view)
         }
+        addSubview(subjectLabel)
+        addSubview(bodyLabel)
     }
 
     required init?(coder: NSCoder) {
@@ -742,7 +772,7 @@ final class InlineCommitMetadataView: NSView {
         parentButtons.removeAll(keepingCapacity: true)
         for sha in commit.parents {
             let btn = InlineParentCapsuleButton(sha: sha, accent: .controlAccentColor, onClick: onSelectParent)
-            addSubview(btn)
+            card.addSubview(btn)
             parentButtons.append(btn)
         }
 
@@ -758,35 +788,37 @@ final class InlineCommitMetadataView: NSView {
 
     @discardableResult
     func layoutForWidth(_ width: CGFloat) -> CGFloat {
-        let innerW = max(100, width - 6)
-        var y = Self.paddingTop
+        let innerW = max(100, width - 2 * Self.shadowMargin)
+        let inset: CGFloat = 12
+        let contentWidth = innerW - 2 * inset
+        var y = inset
 
         // Author block, as in CommitDetailView: name, then email and date in secondary.
-        avatarView.frame = CGRect(x: 0, y: y, width: Self.avatarSize, height: Self.avatarSize)
-        let textX = Self.avatarSize + 10
-        let textW = max(60, innerW - textX)
+        avatarView.frame = CGRect(x: inset, y: y, width: Self.avatarSize, height: Self.avatarSize)
+        let textX = inset + Self.avatarSize + 10
+        let textW = max(60, innerW - inset - textX)
         authorNameLabel.frame = CGRect(x: textX, y: y - 1, width: textW, height: 19)
         dateLabel.frame = CGRect(x: textX, y: y + 19, width: textW, height: 15)
         y += Self.avatarSize + 10
 
-        divider.frame = CGRect(x: 0, y: y, width: innerW, height: 1)
+        divider.frame = CGRect(x: inset, y: y, width: contentWidth, height: 1)
         y += 1 + 9
 
         // Labeled rows, as in CommitDetailView: "Commit" + SHA with copy, "Parent(s)" + accent capsules.
         let rowH: CGFloat = 18
-        let valueX = Self.labelColumnWidth + 8
-        let valueW = max(40, innerW - valueX)
-        commitCaptionLabel.frame = CGRect(x: 0, y: y + 2, width: Self.labelColumnWidth, height: 14)
+        let valueX = inset + Self.labelColumnWidth + 8
+        let valueW = max(40, innerW - inset - valueX)
+        commitCaptionLabel.frame = CGRect(x: inset, y: y + 2, width: Self.labelColumnWidth, height: 14)
         shaChip.frame = CGRect(x: valueX, y: y, width: shaChip.idealWidth(maxWidth: valueW), height: rowH)
         y += rowH
 
         if !parentButtons.isEmpty {
             y += 8
-            parentCaptionLabel.frame = CGRect(x: 0, y: y + 2, width: Self.labelColumnWidth, height: 14)
+            parentCaptionLabel.frame = CGRect(x: inset, y: y + 2, width: Self.labelColumnWidth, height: 14)
             var chipX = valueX
             for btn in parentButtons {
                 let sz = btn.intrinsicContentSize
-                if chipX > valueX && chipX + sz.width > innerW {
+                if chipX > valueX && chipX + sz.width > innerW - inset {
                     chipX = valueX
                     y += rowH + 4
                 }
@@ -797,17 +829,18 @@ final class InlineCommitMetadataView: NSView {
         } else {
             parentCaptionLabel.frame = .zero
         }
-        y += 14
+        card.frame = CGRect(x: Self.shadowMargin, y: Self.paddingTop, width: innerW, height: y + inset)
+        y = card.frame.maxY + 14
 
         // Commit subject + body
         let subjectHeight = measureWrappingHeight(subjectLabel, width: innerW)
-        subjectLabel.frame = CGRect(x: 0, y: y, width: innerW, height: subjectHeight)
+        subjectLabel.frame = CGRect(x: Self.shadowMargin, y: y, width: innerW, height: subjectHeight)
         y += subjectHeight
 
         if hasBody {
             y += 6
             let bodyHeight = measureWrappingHeight(bodyLabel, width: innerW)
-            bodyLabel.frame = CGRect(x: 0, y: y, width: innerW, height: bodyHeight)
+            bodyLabel.frame = CGRect(x: Self.shadowMargin, y: y, width: innerW, height: bodyHeight)
             y += bodyHeight
         } else {
             bodyLabel.frame = .zero
