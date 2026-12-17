@@ -44,6 +44,7 @@ final class BottomCommitDetailView: NSView {
     private let rightContainer = FlippedContainerView()
     let filesHeaderTitle = NSTextField(labelWithString: "Changed Files")
     let snapshotButton: RowControlButton
+    private var previewPath: String?
     private var showingSnapshot = false
     private var snapshotTask: Task<Void, Never>?
     private var snapshot: CommitSnapshot?
@@ -214,6 +215,13 @@ final class BottomCommitDetailView: NSView {
     ) {
         let snapshotChanged = currentCommitID != row.id || self.callbacks?.browser?.repo.url != callbacks.browser?.repo.url
         self.callbacks = callbacks
+        let path = callbacks.browser?.store.commitPreview?.source.path
+        if path != previewPath {
+            previewPath = path
+            filesTableView.enumerateAvailableRowViews { row, _ in
+                (row.view(atColumn: 0) as? InlineCommitFileCellView)?.previewPath = path
+            }
+        }
         let commitChanged = currentCommitID != row.id || currentRow != row
         let columnsChanged = self.columns != columns
         let filesChanged = self.filesState != filesState || self.filesViewMode != filesViewMode
@@ -264,6 +272,7 @@ final class BottomCommitDetailView: NSView {
     }
 
     @objc private func toggleSnapshot() {
+        callbacks?.browser?.store.commitPreview = nil
         showingSnapshot.toggle()
         updateTree()
     }
@@ -519,12 +528,8 @@ final class BottomCommitDetailView: NSView {
             if !collapsedFolders.insert(path).inserted { collapsedFolders.remove(path) }
             showSnapshot(resetScroll: false)
         case .file(let file, _, _, _):
-            if showingSnapshot {
-                guard snapshot?.submodules[file.path] == nil else { return }
-                callbacks?.browser?.openFile(sha, file.path)
-            } else {
-                callbacks?.browser?.diff(sha, file.path)
-            }
+            guard !showingSnapshot || snapshot?.submodules[file.path] == nil else { return }
+            callbacks?.browser?.preview(sha, file.path, showFile: showingSnapshot)
         }
     }
 
@@ -570,6 +575,7 @@ extension BottomCommitDetailView: NSTableViewDataSource, NSTableViewDelegate {
             else if snapshot?.links.contains(file.path) == true { symbol = "link" }
             else { symbol = "doc" }
         }
+        cell.previewPath = previewPath
         cell.configure(item, showDirectory: !showingSnapshot && filesViewMode == .list,
                        isHovered: isHovered, snapshotSymbol: symbol)
         return cell
@@ -1151,6 +1157,9 @@ final class InlineCommitFileCellView: NSView {
     private static let folderIcon: NSImage? = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: nil)?
         .withSymbolConfiguration(folderSymbolConfig)
 
+    var previewPath: String? {
+        didSet { if oldValue != previewPath { needsDisplay = true } }
+    }
     private var item: CommitFileDisplayRow?
     private var snapshotSymbol: String?
     private var showDirectory = false
@@ -1228,11 +1237,13 @@ final class InlineCommitFileCellView: NSView {
             drawLine(name, font: Self.folderFont, color: .secondaryLabelColor, x: cursorX, width: availW, rowHeight: h, in: ctx)
 
         case .file(let file, let name, let directory, let depth):
-            if isHovered {
+            let isPreviewed = previewPath == file.path
+            if isHovered || isPreviewed {
                 let bgRect = CGRect(x: 4, y: 1, width: max(0, w - 8), height: max(0, h - 2))
                 let path = CGPath(roundedRect: bgRect, cornerWidth: Radius.chip, cornerHeight: Radius.chip, transform: nil)
                 ctx.saveGState()
-                ctx.setFillColor(NSColor.labelColor.withAlphaComponent(0.07).cgColor)
+                let color = isPreviewed ? NSColor.controlAccentColor.withAlphaComponent(0.16) : NSColor.labelColor.withAlphaComponent(0.07)
+                ctx.setFillColor(color.cgColor)
                 ctx.addPath(path)
                 ctx.fillPath()
                 ctx.restoreGState()

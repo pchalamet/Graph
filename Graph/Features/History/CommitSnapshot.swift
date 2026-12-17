@@ -20,8 +20,10 @@ struct CommitBrowser {
                                               showCommitFiles: true)
     }
 
-    func openFile(_ sha: String, _ path: String) {
-        store.diffRequest = .file(repoPath: repo.url.path, sha: sha, path: path)
+    func preview(_ sha: String, _ path: String, showFile: Bool) {
+        store.commitPreview = showFile
+            ? .file(repoPath: repo.url.path, sha: sha, path: path)
+            : DiffWindowRequest(repoPath: repo.url.path, source: .commit(sha: sha, path: path), showCommitFiles: true)
     }
 }
 
@@ -51,11 +53,30 @@ extension DiffDocument {
     }
 }
 
-struct SnapshotWindow: View {
+struct CommitPreviewPane: View {
+    let store: RepositoryStore
+    let request: DiffWindowRequest
+
+    var body: some View {
+        Group {
+            if request.showsFile, case .commit(let sha, let path) = request.source {
+                SnapshotView(repo: store.repo, sha: sha, path: path, findToken: store.focusDiffFindToken)
+                    .id(sha)
+            } else {
+                DiffContentView(repo: store.repo, source: request.source, findTriggerToken: store.focusDiffFindToken)
+            }
+        }
+        .id(store.id)
+        .environment(\.appearance, AppearanceStore.shared.snapshot)
+    }
+}
+
+struct SnapshotView: View {
     let repo: GitRepository
     let sha: String
     let path: String
-    let select: (String) -> Void
+    let findToken: Int
+    let select: ((String) -> Void)?
     @Environment(\.appearance) private var appearance
     @Environment(\.dismiss) private var dismiss
     @AppStorage(SyntaxSettings.enabledKey) private var highlight = true
@@ -68,7 +89,8 @@ struct SnapshotWindow: View {
     @State private var focusFilterToken = 0
     @State private var isText = false
 
-    init(repo: GitRepository, sha: String, path: String, select: @escaping (String) -> Void) {
+    init(repo: GitRepository, sha: String, path: String, findToken: Int = 0, select: ((String) -> Void)? = nil) {
+        self.findToken = findToken
         self.repo = repo
         self.sha = sha
         self.path = path
@@ -83,7 +105,34 @@ struct SnapshotWindow: View {
     }
 
     var body: some View {
-        @Bindable var model = model
+        Group {
+            if let select {
+                window(select: select)
+            } else {
+                VStack(spacing: 0) {
+                    preview
+                    if isText {
+                        Divider()
+                        HStack {
+                            Button { model.openFind() } label: { Label("Find", systemImage: "magnifyingglass") }
+                            Toggle(isOn: $model.wrapLines) { Label("Wrap Lines", systemImage: "text.alignleft") }
+                            Toggle(isOn: $model.showBlame) { Label("Blame", systemImage: "person.text.rectangle") }
+                            Spacer()
+                            if let blob { Text(blob.formattedSize).foregroundStyle(.secondary) }
+                        }
+                        .buttonStyle(.borderless).toggleStyle(.button).controlSize(.small)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                    }
+                }
+                .onChange(of: findToken) { _, _ in if isText { model.openFind() } }
+            }
+        }
+        .task(id: LoadKey(path: path, tabWidth: appearance.codeTabWidth, highlight: highlight)) {
+            await load()
+        }
+    }
+
+    private var preview: some View {
         VStack(spacing: 0) {
             if isText && model.isFindPresented {
                 DiffFindBar(model: model)
@@ -95,6 +144,11 @@ struct SnapshotWindow: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Palette.surface)
+    }
+
+    private func window(select: @escaping (String) -> Void) -> some View {
+        @Bindable var model = model
+        return preview
         .frame(minWidth: Sizing.diffWindowMin.width, minHeight: Sizing.diffWindowMin.height)
         .navigationTitle("\((path as NSString).lastPathComponent) (\(sha.prefix(8)))")
         .navigationSubtitle(path + (blob.map { " · " + $0.formattedSize } ?? ""))
@@ -127,9 +181,6 @@ struct SnapshotWindow: View {
             focusFilter: { showInspector = true; focusFilterToken += 1 }
         ))
         .task(id: sha) { commit = try? await repo.commit(sha) }
-        .task(id: LoadKey(path: path, tabWidth: appearance.codeTabWidth, highlight: highlight)) {
-            await load()
-        }
     }
 
     private func load() async {

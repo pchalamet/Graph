@@ -291,6 +291,8 @@ struct CommitGraphTableActions {
 /// The panel is a sibling of the scroll view. Changing selection never resizes a row.
 final class CommitHistoryContainer: NSSplitView, NSSplitViewDelegate {
     let scrollView = NSScrollView()
+    private let upperPane = NSView()
+    private var previewHost: NSHostingView<CommitPreviewPane>?
     private(set) var panel: BottomCommitDetailView?
     private static let heightKey = "graph.commitDetails.bottomHeight"
     private let defaults: UserDefaults
@@ -304,7 +306,34 @@ final class CommitHistoryContainer: NSSplitView, NSSplitViewDelegate {
         isVertical = false
         dividerStyle = .thin
         delegate = self
-        addSubview(scrollView)
+        addSubview(upperPane)
+        scrollView.autoresizingMask = [.width, .height]
+        upperPane.addSubview(scrollView)
+    }
+
+    // Keep the table mounted so returning from a preview preserves selection and scroll position.
+    func showPreview(_ request: DiffWindowRequest?, browser: CommitBrowser?) {
+        guard let request, let browser, panel != nil else {
+            guard let previewHost else { return }
+            previewHost.removeFromSuperview()
+            self.previewHost = nil
+            scrollView.isHidden = false
+            return
+        }
+        let pane = CommitPreviewPane(store: browser.store, request: request)
+        if let previewHost {
+            if previewHost.rootView.request != request || previewHost.rootView.store !== browser.store {
+                previewHost.rootView = pane
+            }
+            return
+        }
+        let host = NSHostingView(rootView: pane)
+        host.sizingOptions = []
+        host.frame = upperPane.bounds
+        host.autoresizingMask = [.width, .height]
+        scrollView.isHidden = true
+        upperPane.addSubview(host)
+        previewHost = host
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -316,6 +345,7 @@ final class CommitHistoryContainer: NSSplitView, NSSplitViewDelegate {
             panel = view
             addSubview(view)
         } else {
+            showPreview(nil, browser: nil)
             panel?.removeFromSuperview()
             panel = nil
         }
@@ -345,12 +375,12 @@ final class CommitHistoryContainer: NSSplitView, NSSplitViewDelegate {
 
     private func layoutPanes() {
         guard let panel else {
-            scrollView.frame = bounds
+            upperPane.frame = bounds
             return
         }
         let height = panelHeight
         let historyHeight = availableHeight - height
-        scrollView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: historyHeight)
+        upperPane.frame = CGRect(x: 0, y: 0, width: bounds.width, height: historyHeight)
         panel.frame = CGRect(x: 0, y: historyHeight + dividerThickness, width: bounds.width, height: height)
     }
 
@@ -371,6 +401,7 @@ final class CommitHistoryContainer: NSSplitView, NSSplitViewDelegate {
 struct CommitGraphTableView: NSViewRepresentable {
     let snapshot: CommitGraphTableSnapshot
     let actions: CommitGraphTableActions
+    var preview: DiffWindowRequest?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(snapshot: snapshot, actions: actions)
@@ -469,7 +500,7 @@ struct CommitGraphTableView: NSViewRepresentable {
     }
 
     func updateNSView(_ container: CommitHistoryContainer, context: Context) {
-        context.coordinator.apply(snapshot: snapshot, actions: actions)
+        context.coordinator.apply(snapshot: snapshot, actions: actions, preview: preview)
     }
 
     static func dismantleNSView(_ nsView: CommitHistoryContainer, coordinator: Coordinator) {
@@ -557,7 +588,8 @@ struct CommitGraphTableView: NSViewRepresentable {
             }
         }
 
-        func apply(snapshot newSnapshot: CommitGraphTableSnapshot, actions newActions: CommitGraphTableActions) {
+        func apply(snapshot newSnapshot: CommitGraphTableSnapshot, actions newActions: CommitGraphTableActions,
+                   preview: DiffWindowRequest? = nil) {
             let old = self.snapshot
             let repoChanged = old.repoID != newSnapshot.repoID
             if repoChanged, let clip = scrollView?.contentView, !isRestoringScroll {
@@ -589,6 +621,7 @@ struct CommitGraphTableView: NSViewRepresentable {
 
             let openingPanel = container?.panel == nil && newSnapshot.bottomCommit != nil
             updateBottomPanel()
+            container?.showPreview(preview, browser: actions.browser)
 
             if structureChanged {
                 tableView.reloadData()

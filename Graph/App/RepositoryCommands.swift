@@ -313,7 +313,7 @@ struct ViewCommands: Commands {
             Button("Find…") {
                 if let diffActions {
                     diffActions.focusFind()
-                } else if store?.sidebarSelection == .changes {
+                } else if store?.sidebarSelection == .changes || (store?.isShowingHistory == true && store?.commitPreview != nil) {
                     store?.focusDiffFind()
                 } else {
                     store?.focusHistorySearch()

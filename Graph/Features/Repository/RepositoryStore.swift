@@ -165,7 +165,10 @@ final class RepositoryStore {
 
     var sidebarSelection: SidebarItem? = .history
     var selectedCommitID: String? {
-        didSet { refreshHasSelectedCommit() }
+        didSet {
+            if selectedCommitID != oldValue { commitPreview = nil }
+            refreshHasSelectedCommit()
+        }
     }
     /// Whether `selectedCommit` resolves. Views that only need to know *whether* something is selected (the inspector
     /// presentation, menu enablement) read this instead of `selectedCommitID`: it changes on nil ↔ commit only, so
@@ -173,7 +176,11 @@ final class RepositoryStore {
     private(set) var hasSelectedCommit = false
     /// Optional second commit chosen via ⌘-click in the graph for comparing two commits.
     var secondarySelectedCommitID: String?
-    var showCommitInspector = false
+    var showCommitInspector = false {
+        didSet { if !showCommitInspector { commitPreview = nil } }
+    }
+    /// Read-only preview above the bottom panel, local to this repository tab.
+    var commitPreview: DiffWindowRequest?
     /// Lane colour of the selected commit, published by the history view for the inspector.
     var selectedCommitAccent: Color = Palette.accent
     var showNewBranchPopover = false
@@ -202,7 +209,9 @@ final class RepositoryStore {
     var jumpToHeadToken = 0
     var showRemoteBranches = HistorySettings.showsRemoteBranches()
     var branchFilter: String? = nil        // nil = show all
-    var historySearch = HistorySearchQuery()
+    var historySearch = HistorySearchQuery() {
+        didSet { if historySearch != oldValue { commitPreview = nil } }
+    }
     /// Convenience alias for `historySearch.text` used by search bindings and tests.
     var searchText: String {
         get { historySearch.text }

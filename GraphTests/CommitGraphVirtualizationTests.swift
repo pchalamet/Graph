@@ -579,6 +579,10 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         }
         XCTAssertFalse(table.isHiddenOrHasHiddenAncestor)
         XCTAssertEqual(table.numberOfRows, treeCount, "The same table should include the unchanged README")
+        table.onClickRow?(1)
+        let store = try XCTUnwrap(callbacks.browser?.store)
+        XCTAssertEqual(store.commitPreview, .file(repoPath: temp.repo.url.path, sha: commit.id, path: "src/nested/file.txt"))
+        XCTAssertNil(store.diffRequest)
         table.onClickRow?(0)
         XCTAssertEqual(table.numberOfRows, 2, "Collapsing the folder leaves the README visible")
         table.onClickRow?(0)
@@ -589,6 +593,7 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         XCTAssertGreaterThan(table.visibleRect.minY, 500)
         XCTAssertTrue(button.sendAction(button.action, to: button.target))
         XCTAssertEqual(panel.filesHeaderTitle.stringValue, "Changed Files (1)")
+        XCTAssertNil(store.commitPreview)
         XCTAssertEqual(table.numberOfRows, 2, "Changes should retain the compressed folder and its file")
         panel.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
@@ -630,10 +635,11 @@ final class CommitGraphVirtualizationTests: XCTestCase {
                                                      timestamp: 0.1, windowNumber: window.windowNumber, context: nil,
                                                      eventNumber: 2, clickCount: 1, pressure: 0))
             hit.mouseUp(with: up)
-            let request = try XCTUnwrap(store.diffRequest)
+            XCTAssertNil(store.diffRequest)
+            let request = try XCTUnwrap(store.commitPreview)
             XCTAssertEqual(request.source.path, file.path)
             XCTAssertTrue(request.showCommitFiles)
-            store.diffRequest = nil
+            store.commitPreview = nil
         }
     }
 
@@ -717,8 +723,8 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         XCTAssertEqual(tableView.rect(ofRow: lastVisible).height, GraphMetrics.rowHeight, accuracy: 0.5)
         let panel = try XCTUnwrap(findView(ofType: BottomCommitDetailView.self, in: hv))
         XCTAssertFalse(panel.isDescendant(of: scrollView))
-        XCTAssertTrue(panel.superview === scrollView.superview)
         let split = try XCTUnwrap(panel.superview as? NSSplitView)
+        XCTAssertTrue(scrollView.isDescendant(of: split))
         XCTAssertFalse(split.isVertical)
         XCTAssertEqual(panel.frame.maxY, split.bounds.height, accuracy: 0.5)
         XCTAssertEqual(panel.frame.minY, scrollView.frame.maxY + split.dividerThickness, accuracy: 0.5)

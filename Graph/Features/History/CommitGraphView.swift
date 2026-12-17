@@ -166,7 +166,11 @@ struct CommitGraphView: View {
             }
             Divider()
             VStack(spacing: 0) {
-                columnHeader(cols)
+                if let preview = store.commitPreview, inspectorStyle == .bottomPanel {
+                    previewHeader(preview)
+                } else {
+                    columnHeader(cols)
+                }
                 Divider()
                 content(projection: projection, cols: cols)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -195,6 +199,7 @@ struct CommitGraphView: View {
             historyDidChange()
             handleSidebar(store.sidebarSelection)
         }
+        .onChange(of: inspectorStyle) { _, _ in store.commitPreview = nil }
         .onChange(of: store.historyVersion) { _, _ in historyDidChange() }
         .background {
             // Keep `selectedCommitID` and `sidebarSelection` observation out of `CommitGraphView.body` so
@@ -549,6 +554,27 @@ struct CommitGraphView: View {
                      showAuthor: listTier == .wide)
     }
 
+    private func previewHeader(_ request: DiffWindowRequest) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                store.commitPreview = nil
+                focusListToken += 1
+            } label: {
+                Label("History", systemImage: "chevron.left")
+            }
+            .help("Back to History (Esc)")
+            .keyboardShortcut(store.isShowingHistory ? .cancelAction : nil)
+            Divider().frame(height: 14)
+            Text(request.source.path).appFont(.control, .medium).lineLimit(1).truncationMode(.middle)
+            Spacer()
+            Button { store.diffRequest = request } label: { Image(systemName: "arrow.up.forward.app") }
+                .help("Open in Separate Window")
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 12)
+        .frame(height: GraphMetrics.rowHeight)
+    }
+
     private func columnHeader(_ cols: ColumnLayout) -> some View {
         HStack(spacing: 0) {
             if cols.showGraph { headerCell("Graph").frame(width: cols.graphWidth, alignment: .leading).padding(.leading, 0) }
@@ -648,6 +674,10 @@ struct CommitGraphView: View {
                 }
             },
             onEscape: {
+                if store.commitPreview != nil {
+                    store.commitPreview = nil
+                    return true
+                }
                 if store.secondarySelectedCommitID != nil {
                     store.secondarySelectedCommitID = nil
                     return true
@@ -1236,7 +1266,8 @@ private struct CommitGraphListHost: View {
                 scrollRequest: scrollRequest,
                 focusListToken: focusListToken
             ),
-            actions: actions
+            actions: actions,
+            preview: inspectorStyle == .bottomPanel ? store.commitPreview : nil
         )
     }
 }

@@ -42,7 +42,7 @@ struct GraphApp: App {
             if let request {
                 Group {
                     if request.showsFile, case .commit(let sha, _) = request.source {
-                        SnapshotWindow(repo: GitRepository(url: URL(fileURLWithPath: request.repoPath)),
+                        SnapshotView(repo: GitRepository(url: URL(fileURLWithPath: request.repoPath)),
                                        sha: sha, path: request.source.path) { path in
                             $request.wrappedValue = .file(repoPath: request.repoPath, sha: sha, path: path)
                         }

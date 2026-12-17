@@ -337,11 +337,59 @@ final class ChangesViewHostingTests: XCTestCase {
         }
     }
 
+    func testBottomPanelPreviewsDiffAndSnapshotInPlace() async throws {
+        let temp = try await TempRepo(initialFiles: ["a.txt": "before", "b.txt": "unchanged"])
+        try temp.write("a.txt", "after")
+        try await temp.commitAll("edit a")
+        let store = RepositoryStore(repo: temp.repo)
+        await store.reload()
+        store.selectedCommitID = try XCTUnwrap(store.headSHA)
+        store.showCommitInspector = true
+        let suite = "GraphTests.preview.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(CommitInspectorStyle.bottomPanel.rawValue, forKey: CommitInspectorStyle.storageKey)
+        let (window, hv) = host(CommitGraphView(store: store).defaultAppStorage(defaults))
+        defer { window.close() }
+        func files() -> InlineCommitFilesTableView? {
+            descendants(InlineCommitFilesTableView.self, in: hv).first
+        }
+        func text() -> [String] {
+            let table = descendants(DiffNSTableView.self, in: hv).first
+            return table?.coordinator?.snapshot.layout.rows.compactMap { $0.right?.text } ?? []
+        }
+        try await settle(hv, until: { files()?.numberOfRows == 1 }, seconds: 3)
+        let split = try XCTUnwrap(descendants(CommitHistoryContainer.self, in: hv).first)
+        let panel = try XCTUnwrap(split.panel)
+        let list = try XCTUnwrap(files())
+        list.onClickRow?(0)
+        try await settle(hv, until: { text().contains("after") }, seconds: 3)
+        XCTAssertTrue(text().contains("after"))
+        XCTAssertTrue(split.scrollView.isHidden)
+        XCTAssertNil(store.diffRequest)
+        let button = panel.snapshotButton
+        XCTAssertTrue(button.sendAction(button.action, to: button.target))
+        try await settle(hv, until: { list.numberOfRows == 2 }, seconds: 3)
+        list.onClickRow?(1)
+        try await settle(hv, until: { text() == ["unchanged"] }, seconds: 3)
+        XCTAssertEqual(text(), ["unchanged"])
+        XCTAssertNil(store.diffRequest)
+        XCTAssertTrue(split.panel === panel)
+        list.onClickRow?(0)
+        try await settle(hv, until: { text() == ["after"] }, seconds: 3)
+        XCTAssertEqual(text(), ["after"])
+        store.commitPreview = nil
+        try await settle(hv, until: { !split.scrollView.isHidden })
+        XCTAssertFalse(split.scrollView.isHidden)
+        XCTAssertTrue(files() === list)
+        XCTAssertTrue(descendants(DiffNSTableView.self, in: hv).isEmpty)
+    }
+
     func testFileViewerSwitchesPaths() async throws {
         let temp = try await TempRepo(initialFiles: ["a.txt": "first", "src/b.txt": "second\nthird"])
         let sha = try await temp.g("rev-parse", "HEAD").trimmingCharacters(in: .whitespacesAndNewlines)
-        func viewer(_ path: String) -> SnapshotWindow {
-            SnapshotWindow(repo: temp.repo, sha: sha, path: path, select: { _ in })
+        func viewer(_ path: String) -> SnapshotView {
+            SnapshotView(repo: temp.repo, sha: sha, path: path, select: { _ in })
         }
         let (window, hv) = host(viewer("a.txt"))
         defer { window.close() }
