@@ -9,6 +9,7 @@ struct MarkdownDocument: Sendable {
         var text: AttributedString
         var heading: Int?
         var code = false
+        var mermaid = false
         var divider = false
         var quoted = false
         var depth = 0
@@ -18,12 +19,14 @@ struct MarkdownDocument: Sendable {
 
     var blocks: [Block] = []
 
-    init?(_ source: String, inline: Bool = false) {
+    init?(_ source: String, inline: Bool = false, highlight: Bool = true) {
         guard !source.isEmpty, source.utf8.count <= Self.maxBytes,
               let parsed = try? AttributedString(markdown: source, options: .init(
                 interpretedSyntax: inline ? .inlineOnlyPreservingWhitespace : .full,
                 failurePolicy: .returnPartiallyParsedIfPossible)) else { return nil }
 
+        // Each live Mermaid render uses an isolated WebKit document.
+        var remainingDiagrams = 8
         var lastItem: Int?
         var lastTable: Int?
         var lastRow: Int?
@@ -52,9 +55,16 @@ struct MarkdownDocument: Sendable {
             for component in components {
                 switch component.kind {
                 case .header(let level): block.heading = level
-                case .codeBlock:
+                case .codeBlock(let language):
                     block.code = true
                     if block.text.characters.last == "\n" { block.text.characters.removeLast() }
+                    let label = language?.split(whereSeparator: \.isWhitespace).first?.lowercased()
+                    if label == "mermaid", remainingDiagrams > 0 {
+                        block.mermaid = true
+                        remainingDiagrams -= 1
+                    } else if highlight {
+                        Self.highlightJSON(&block.text, language: label)
+                    }
                 case .thematicBreak: block.divider = true
                 case .blockQuote: block.quoted = true
                 case .listItem(let number):
@@ -82,12 +92,43 @@ struct MarkdownDocument: Sendable {
         }
         if blocks.isEmpty { return nil }
     }
+
+    private static func highlightJSON(_ text: inout AttributedString, language: String?) {
+        let source = String(text.characters)
+        if let language {
+            guard SyntaxLanguage.named(language) == .json else { return }
+        } else {
+            // Unlabelled fences must be valid JSON objects or arrays.
+            guard let first = source.first(where: { !$0.isWhitespace }), first == "{" || first == "[",
+                  (try? JSONSerialization.jsonObject(with: Data(source.utf8))) != nil else { return }
+        }
+        let lines = source.components(separatedBy: "\n")
+        guard let rows = TreeSitterHighlighter.shared.highlight(lines: lines, language: .json) else { return }
+        var offset = 0
+        for (line, spans) in zip(lines, rows) {
+            guard !Task.isCancelled else { return }
+            for span in spans {
+                let range = NSRange(location: offset + span.start, length: span.length)
+                if let color = Palette.syntaxNSColor(span.token), let indices = Range(range, in: text) {
+                    text[indices].foregroundColor = Color(nsColor: color)
+                }
+            }
+            offset += line.utf16.count + 1
+        }
+    }
 }
 
 struct MarkdownView: View {
     let source: String
     var inline = false
+    @AppStorage(SyntaxSettings.enabledKey) private var highlight = true
     @State private var document: MarkdownDocument?
+
+    private struct ParseKey: Equatable {
+        let source: String
+        let inline: Bool
+        let highlight: Bool
+    }
 
     var body: some View {
         Group {
@@ -98,16 +139,16 @@ struct MarkdownView: View {
             }
         }
         .textSelection(.enabled)
-        .task(id: source) {
+        .task(id: ParseKey(source: source, inline: inline, highlight: highlight)) {
             document = nil
-            let result = await Self.parse(source, inline: inline)
+            let result = await Self.parse(source, inline: inline, highlight: highlight)
             guard !Task.isCancelled else { return }
             document = result
         }
     }
 
-    @concurrent private static func parse(_ source: String, inline: Bool) async -> MarkdownDocument? {
-        MarkdownDocument(source, inline: inline)
+    @concurrent private static func parse(_ source: String, inline: Bool, highlight: Bool) async -> MarkdownDocument? {
+        MarkdownDocument(source, inline: inline, highlight: highlight)
     }
 }
 
@@ -142,6 +183,8 @@ struct MarkdownContent: View {
                         }
                     }
                 }
+            } else if block.mermaid {
+                MermaidDiagram(source: String(block.text.characters)).id(block.text)
             } else if block.code {
                 Text(block.text).appFont(.control, design: .monospaced)
                     .padding(8).frame(maxWidth: .infinity, alignment: .leading)

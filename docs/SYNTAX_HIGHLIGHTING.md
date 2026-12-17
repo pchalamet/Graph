@@ -12,7 +12,7 @@ The public registry contains 31 languages/formats:
 - Swift, Python, JavaScript/JSX, TypeScript, TSX
 - C, C++, C#, Objective-C, Go, Rust, Java, Kotlin, Scala, Dart
 - Ruby, PHP, Lua, Bash/shell
-- HTML, CSS, JSON/JSONC, YAML, TOML, XML/SVG, SQL, Markdown
+- HTML, CSS, JSON/JSONC/JSONL/NDJSON, YAML, TOML, XML/SVG, SQL, Markdown
 - Dockerfile, Make, CMake, HCL/Terraform
 
 `SyntaxLanguage` contains suffixes, exact filenames, shebang interpreters, and
@@ -53,7 +53,7 @@ Parsers receive original tabs. `SyntaxSource.displaySpans` remaps UTF-16 ranges 
 the diff's expanded display text, including tabs inside strings and text after
 emoji. Line limits, a shared time budget, capture limits, cancellation checks and
 bounded injection depth keep background work limited. A line over 4,000 UTF-16
-units stays plain while neighbouring lines can still receive colours. Files over
+units (65,536 for JSON) stays plain while neighbouring lines can still receive colours. Files over
 20,000 lines or two million UTF-16 units stay plain.
 
 ## Updating grammar sources

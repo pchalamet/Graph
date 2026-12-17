@@ -34,6 +34,8 @@ final class TreeSitterHighlighter: SyntaxHighlighter, @unchecked Sendable {
         let text = lines.joined(separator: "\n") + "\n"
         guard let paint = paint(text, language: language, depth: 0, deadline: deadline) else { return nil }
 
+        // Minified JSON commonly puts the entire document on one line.
+        let lineLimit = language == .json ? SyntaxLimits.maxJSONLineLength : SyntaxLimits.maxLineLength
         var result: [[SyntaxSpan]] = []
         result.reserveCapacity(lines.count)
         var offset = 0
@@ -42,7 +44,7 @@ final class TreeSitterHighlighter: SyntaxHighlighter, @unchecked Sendable {
             let length = line.utf16.count
             defer { offset += length + 1 }
             // A minified/generated line can stay plain without removing colours from the other lines.
-            guard length <= SyntaxLimits.maxLineLength else { result.append([]); continue }
+            guard length <= lineLimit else { result.append([]); continue }
             var spans: [SyntaxSpan] = []
             var i = 0
             while i < length {

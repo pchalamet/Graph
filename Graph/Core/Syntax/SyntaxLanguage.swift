@@ -61,7 +61,7 @@ enum SyntaxLanguage: String, CaseIterable, Sendable {
         .bash: Definition(title: "Shell", extensions: ["sh", "bash", "zsh", "ksh"], filenames: [".bashrc", ".bash_profile", ".bash_login", ".zshrc", ".zprofile", ".zshenv", ".profile", ".env"], aliases: ["shell", "sh", "zsh"]),
         .html: Definition(title: "HTML", extensions: ["html", "htm"], filenames: [], aliases: []),
         .css: Definition(title: "CSS", extensions: ["css"], filenames: [], aliases: []),
-        .json: Definition(title: "JSON", extensions: ["json", "jsonc", "ipynb"], filenames: [".babelrc", ".eslintrc", ".prettierrc"], aliases: ["jsonc"]),
+        .json: Definition(title: "JSON", extensions: ["json", "jsonc", "jsonl", "ndjson", "ipynb"], filenames: [".babelrc", ".eslintrc", ".prettierrc"], aliases: ["jsonc"]),
         .yaml: Definition(title: "YAML", extensions: ["yaml", "yml"], filenames: [], aliases: []),
         .toml: Definition(title: "TOML", extensions: ["toml"], filenames: ["Cargo.lock", "Pipfile", "poetry.lock", "uv.lock"], aliases: []),
         .xml: Definition(title: "XML", extensions: ["xml", "svg", "xsd", "xsl", "xslt", "plist", "storyboard", "xib", "entitlements", "csproj", "props", "targets"], filenames: [], aliases: []),

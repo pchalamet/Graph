@@ -4,6 +4,13 @@ Graph bundles the following open-source components (the tree-sitter ones for syn
 
 Additional checksum-pinned grammar packages and their complete notices are listed in [GRAMMAR_LICENSES.md](GRAMMAR_LICENSES.md). The app includes both catalogues.
 
+## Markdown diagrams
+
+Graph bundles [Mermaid 13.0.0](https://www.npmjs.com/package/mermaid/v/13.0.0)
+([MIT license and third-party notices](licenses/Mermaid.txt)). The offline renderer
+is the unmodified `dist/mermaid.min.js` from the npm package, SHA-256
+`bf855332d909c8a5ec994c173e012110dea009ff1fc5d562cd736a76d4971bc5`.
+
 ## Local Git reads
 
 Graph uses the CGitKit product of [GitKit 2.22.0](https://github.com/Cocoanetics/GitKit/tree/2.22.0)

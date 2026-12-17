@@ -66,7 +66,7 @@ final class ThirdPartyComponentsTests: XCTestCase {
 
     func testEveryLicenseTextIsAlsoInTheDocument() throws {
         let document = try ["docs/THIRD_PARTY_LICENSES.md", "docs/GRAMMAR_LICENSES.md",
-                            "docs/licenses/GitKit.txt", "docs/licenses/libgit2.txt"].map {
+                            "docs/licenses/Mermaid.txt", "docs/licenses/GitKit.txt", "docs/licenses/libgit2.txt"].map {
             normalized(try String(contentsOf: root.appendingPathComponent($0), encoding: .utf8))
         }.joined(separator: " ")
         for component in ThirdPartyComponent.all {

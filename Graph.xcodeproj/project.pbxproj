@@ -69,6 +69,7 @@
 		3F9B5B3873756C2024C22B41 /* DiffDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73F6AD231FF3B71C7BE7F180 /* DiffDocument.swift */; };
 		3FE6125C1A0C85CDF84DFEB9 /* RemoteOperationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36728D75EDC9982429C569B2 /* RemoteOperationViews.swift */; };
 		3FEC13E3BF1B7A26029F4F70 /* AccountsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC31A7D8505FA10C3F5C0F4C /* AccountsTests.swift */; };
+		4240EC92F722690ECA5BDF81 /* MermaidDiagram.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACDF03C4C14B68C6E669162E /* MermaidDiagram.swift */; };
 		42A422B02ACA88A6C6207387 /* RepositoryStore+Batch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 472D9B96BE5B36017994B482 /* RepositoryStore+Batch.swift */; };
 		434B1FAFDFA451F43A5CF2BB /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7945AE0D6FBF79C0B76794A /* Preferences.swift */; };
 		445623B234F05DB2DA4948C0 /* GitKit.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2B6993FA9EE93C7D7B9382FD /* GitKit.txt */; };
@@ -117,6 +118,7 @@
 		66D60AACBC4CA140852D4D04 /* SidebarRefIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0ACCD52DA4A10D958777EFB /* SidebarRefIndex.swift */; };
 		66FB4D949A4202769B1157E1 /* TabSessionStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B5CFEF45F30ABA09310C626 /* TabSessionStateTests.swift */; };
 		68DE3FE4EC603D155936DA06 /* TreeSitterJava in Frameworks */ = {isa = PBXBuildFile; productRef = 609683106823676261A39E8A /* TreeSitterJava */; };
+		69E076F12CC5F95AC3561F72 /* mermaid.min.js in Resources */ = {isa = PBXBuildFile; fileRef = A04B7A0D98C95300BF7243F3 /* mermaid.min.js */; };
 		6A1EC30E80BF3D0B3DEF4757 /* RefNameMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BD90E1DA7795715AD3E93C8 /* RefNameMenu.swift */; };
 		6AC8420AACC4A5889692C5AC /* ImageDiffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAED985EBD248C92C33B3669 /* ImageDiffView.swift */; };
 		6B02952AB01D452D9F817EE3 /* CommitIdentityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 749583F54307C0F453169083 /* CommitIdentityTests.swift */; };
@@ -282,6 +284,7 @@
 		F3BB6CB91DEE73E95C7454E4 /* RemoteAccessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 309EA1ED6CCF9DCEF3175284 /* RemoteAccessTests.swift */; };
 		F44059AF961538CC8143630A /* AskpassWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0866DA076F604EB1B752FFE8 /* AskpassWire.swift */; };
 		F5FAA317F5728A3BB22604DD /* GlobalShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = A94D71AEE115784271D1C60B /* GlobalShortcut.swift */; };
+		F6F11346019D36808600C613 /* Mermaid.txt in Resources */ = {isa = PBXBuildFile; fileRef = A7F57C42CFA5A77C68F443F4 /* Mermaid.txt */; };
 		F87006BBED81AB7C88E40B2F /* SSHKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00C865CBF1D6262950E3502 /* SSHKey.swift */; };
 		F96A9818AFD39770AEC4BFEE /* SheetKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8036A1DFF532BF0DA945CBEC /* SheetKit.swift */; };
 		F96FB521EF1928AE521442BF /* GraphDragTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF0DEA3C3326C615753B4D13 /* GraphDragTests.swift */; };
@@ -527,12 +530,14 @@
 		9D0779DE4478676511CF71A6 /* RepositoryWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositoryWatcher.swift; sourceTree = "<group>"; };
 		A00C865CBF1D6262950E3502 /* SSHKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHKey.swift; sourceTree = "<group>"; };
 		A044FEACE83736A778E59CB4 /* DiffTableModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiffTableModel.swift; sourceTree = "<group>"; };
+		A04B7A0D98C95300BF7243F3 /* mermaid.min.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = mermaid.min.js; sourceTree = "<group>"; };
 		A0D5C6F96C6D031990A48978 /* TreeSitterMake */ = {isa = PBXFileReference; lastKnownFileType = folder; name = TreeSitterMake; path = Vendor/TreeSitterMake; sourceTree = SOURCE_ROOT; };
 		A31EA06F3D270F26FEB7A93B /* ConflictParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConflictParserTests.swift; sourceTree = "<group>"; };
 		A487C01B8AFFF2D2EFB71FA3 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		A4C61C155239692B22E92A1A /* ChangesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangesView.swift; sourceTree = "<group>"; };
 		A609E5692FE5BC60FAEE8755 /* AskpassServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskpassServer.swift; sourceTree = "<group>"; };
 		A60D6CA02899E0EA08E740D8 /* InteractiveRebaseSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InteractiveRebaseSheet.swift; sourceTree = "<group>"; };
+		A7F57C42CFA5A77C68F443F4 /* Mermaid.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Mermaid.txt; sourceTree = "<group>"; };
 		A9112954C23CC05A852D2F3F /* libgit2.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = libgit2.txt; sourceTree = "<group>"; };
 		A94D71AEE115784271D1C60B /* GlobalShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalShortcut.swift; sourceTree = "<group>"; };
 		AA34E81AF43ED3A95A6C8646 /* AccountRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountRows.swift; sourceTree = "<group>"; };
@@ -540,6 +545,7 @@
 		AC511AE514777B18F0B28537 /* AccountsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountsSettingsView.swift; sourceTree = "<group>"; };
 		AC6783B7A0AEC9CBD728E8DE /* GraphApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphApp.swift; sourceTree = "<group>"; };
 		ACC9FC6442A33C84ABF78BFA /* GraphTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GraphTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		ACDF03C4C14B68C6E669162E /* MermaidDiagram.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MermaidDiagram.swift; sourceTree = "<group>"; };
 		ADDBFAFC8911B03DA6E5CBF0 /* SyntaxHighlighter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyntaxHighlighter.swift; sourceTree = "<group>"; };
 		B1BE9C99BE6B6E7A6717EE66 /* AutoFetchDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoFetchDiff.swift; sourceTree = "<group>"; };
 		B207A94AF30ADEDC81B8D1B5 /* RepositoryStore+Worktrees.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RepositoryStore+Worktrees.swift"; sourceTree = "<group>"; };
@@ -798,6 +804,7 @@
 			isa = PBXGroup;
 			children = (
 				519181114D5BBD7643534CC8 /* MarkdownView.swift */,
+				ACDF03C4C14B68C6E669162E /* MermaidDiagram.swift */,
 				4338637987517912A92E97BB /* Metrics.swift */,
 				136F673E2F3AAC1C64B9D41E /* Palette.swift */,
 				2B3BEC5CDC3575D52E8D1C36 /* Palette+Syntax.swift */,
@@ -835,6 +842,7 @@
 			children = (
 				2B6993FA9EE93C7D7B9382FD /* GitKit.txt */,
 				A9112954C23CC05A852D2F3F /* libgit2.txt */,
+				A7F57C42CFA5A77C68F443F4 /* Mermaid.txt */,
 			);
 			path = licenses;
 			sourceTree = "<group>";
@@ -1031,6 +1039,7 @@
 			children = (
 				913AFD4B3B0FFDE59690DFA5 /* AppIcon.icon */,
 				D1E53CFF13A447181D038793 /* Assets.xcassets */,
+				A04B7A0D98C95300BF7243F3 /* mermaid.min.js */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -1498,7 +1507,9 @@
 				8461E21E6BF3283B904FABBF /* AppIcon.icon in Resources */,
 				291EBA032ED808DC269CE9FE /* Assets.xcassets in Resources */,
 				445623B234F05DB2DA4948C0 /* GitKit.txt in Resources */,
+				F6F11346019D36808600C613 /* Mermaid.txt in Resources */,
 				C7BEDFB706C657D37346EEF4 /* libgit2.txt in Resources */,
+				69E076F12CC5F95AC3561F72 /* mermaid.min.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1698,6 +1709,7 @@
 				B099A403ED9278DE7267543A /* MergePanes.swift in Sources */,
 				7B977BA2174548D7190CE4F8 /* MergeResolverModel.swift in Sources */,
 				A4B88B533EFF7884C5C07140 /* MergeSession.swift in Sources */,
+				4240EC92F722690ECA5BDF81 /* MermaidDiagram.swift in Sources */,
 				217AEB8114C1EE74539E18E9 /* Metrics.swift in Sources */,
 				5DF3F76A6083BFC1A71A73EC /* NotificationService.swift in Sources */,
 				65832D93748213440D02EE4F /* OpenRepositoryDialog.swift in Sources */,

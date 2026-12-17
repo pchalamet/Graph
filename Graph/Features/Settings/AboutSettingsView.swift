@@ -326,6 +326,7 @@ private extension ThirdPartyComponent.Purpose {
         switch self {
         case .git: "Local Git Reads"
         case .syntaxHighlighting: "Syntax Highlighting"
+        case .diagrams: "Markdown Diagrams"
         case .updates: "Updates"
         }
     }

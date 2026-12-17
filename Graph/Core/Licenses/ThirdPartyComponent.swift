@@ -4,7 +4,7 @@ import Foundation
 struct ThirdPartyComponent: Identifiable, Equatable {
     /// What Graph needs it for; the Licenses pane groups by this.
     enum Purpose: CaseIterable {
-        case git, syntaxHighlighting, updates
+        case git, syntaxHighlighting, diagrams, updates
     }
 
     let name: String
@@ -59,6 +59,10 @@ extension ThirdPartyComponent {
                             summary: "Text encoding helpers compiled into tree-sitter.", purpose: .syntaxHighlighting,
                             url: URL(string: "https://github.com/unicode-org/icu")!,
                             licenseText: LicenseText.unicode),
+        ThirdPartyComponent(name: "Mermaid", version: "13.0.0", license: "MIT and others",
+                            summary: "Renders diagrams in Markdown previews.", purpose: .diagrams,
+                            url: URL(string: "https://github.com/mermaid-js/mermaid")!,
+                            licenseText: LicenseText.bundled("Mermaid")),
         ThirdPartyComponent(name: "Sparkle", version: "2.10.1", license: "MIT and others",
                             summary: "Checks for and installs new versions of Graph.", purpose: .updates,
                             url: URL(string: "https://github.com/sparkle-project/Sparkle")!,

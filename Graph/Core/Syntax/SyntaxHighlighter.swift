@@ -10,6 +10,7 @@ protocol SyntaxHighlighter: Sendable {
 enum SyntaxLimits {
     static let maxLines = 20_000
     static let maxLineLength = 4_000
+    static let maxJSONLineLength = 65_536
     static let maxUTF16 = 2_000_000
     static let parseTimeout: TimeInterval = 1.5
     static let maxCaptures = 500_000

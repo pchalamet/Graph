@@ -21,6 +21,15 @@ final class SyntaxHighlighterTests: XCTestCase {
         XCTAssertNil(SyntaxLanguage.detect(path: "README"))
     }
 
+    func testMinifiedJSONFilePreview() async throws {
+        let json = "{\"data\":\"" + String(repeating: "a", count: 5000) + "\",\"count\":42}"
+        for path in ["data.json", "data.jsonl", "data.ndjson"] {
+            let doc = try await DiffDocument.filePreview(Data(json.utf8), path: path, tabWidth: 4, highlight: true)
+            let spans = try XCTUnwrap(doc?.unified.rows.first?.right?.syntax)
+            XCTAssertEqual(spans.map(\.token), [.property, .string, .property, .number])
+        }
+    }
+
     func testSwiftKeywordsStringsAndComments() throws {
         let t = try tokens(["import Foundation", "func greet() -> String { \"hi\" } // note"], .swift)
         XCTAssertTrue(t[0].contains { $0.0 == "import" && $0.1 == .keyword })
