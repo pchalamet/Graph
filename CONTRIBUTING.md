@@ -10,7 +10,7 @@ For suspected vulnerabilities, follow the [private reporting instructions](SECUR
 
 ## Set up the project
 
-Use macOS 14 or later to run Graph. To build it, use a version of macOS supported by Xcode 26 and install Git, Xcode 26, and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The debug build below works without a signing identity or release credentials. Use [Bun](https://bun.sh/) for website work.
+Use macOS 14 or later to run Graph. To build it, install Git and Xcode 26 or later. Install [XcodeGen](https://github.com/yonaskolb/XcodeGen) to regenerate the project after configuration changes. Use [Bun](https://bun.sh/) for website work.
 
 Fork Graph on GitHub, then clone your fork and create a topic branch from upstream `master`. Replace `YOUR_GITHUB_USERNAME` with your login.
 
@@ -30,9 +30,11 @@ Open `Graph.xcodeproj` and select the `Graph` scheme. Edit `project.yml` and reg
 Run the checks relevant to the change from the repository root. For app changes, build and run the tests.
 
 ```sh
-xcodebuild build -project Graph.xcodeproj -scheme Graph -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
-xcodebuild test -project Graph.xcodeproj -scheme Graph -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+make build
+make test
 ```
+
+Both commands use ad hoc signing. The Release app is in `build/local/Build/Products/Release/Graph.app`. Tests use a separate Debug build.
 
 For release tooling, run `./release test`. For website changes, build before typechecking so TanStack can generate the route types.
 

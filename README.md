@@ -88,14 +88,16 @@ Download the signed and notarized DMG from the [latest release](https://github.c
 
 ## Build from source
 
-Install Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen), then run:
+With Xcode 26 or later installed, run these commands from the repository root.
 
 ```sh
-git clone https://github.com/duongductrong/Graph.git
-cd Graph
-xcodegen generate
-xcodebuild build -project Graph.xcodeproj -scheme Graph -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+make build
+make test
 ```
+
+`make build` creates a universal Release app at `build/local/Build/Products/Release/Graph.app`. `make test` runs the Debug test suite on the current Mac. Both use ad hoc signing without an Apple developer account.
+
+The local Release build disables the hardened runtime so it can load Sparkle without a team ID. The distribution pipeline retains the hardened runtime.
 
 The project uses Swift Package Manager for its public dependencies. No sibling checkout or license service is required. See [CONTRIBUTING.md](CONTRIBUTING.md) for tests and contribution steps.
 
