@@ -139,6 +139,8 @@ struct SnapshotView: View {
     @Environment(\.appearance) private var appearance
     @Environment(\.dismiss) private var dismiss
     @AppStorage(SyntaxSettings.enabledKey) private var highlight = true
+    @AppStorage(MarkdownDocument.enabledKey) private var renderMarkdown = true
+    @State private var showSource = false
     @State private var model: DiffViewModel
     @State private var commit: Commit?
     @State private var blob: BinarySideData?
@@ -157,6 +159,33 @@ struct SnapshotView: View {
         _model = State(initialValue: DiffViewModel(repo: repo, source: .commit(sha: sha, path: path)))
     }
 
+    private var canRender: Bool {
+        renderMarkdown && isText && SyntaxLanguage.detect(path: path) == .markdown
+            && (blob?.data?.count ?? 0) <= MarkdownDocument.maxBytes
+    }
+
+    private var rendered: Bool {
+        canRender && !showSource && !model.showBlame && !model.isFindPresented
+    }
+
+    @ViewBuilder private var markdownToggle: some View {
+        if canRender {
+            Button {
+                if rendered {
+                    showSource = true
+                } else {
+                    model.closeFind()
+                    model.showBlame = false
+                    showSource = false
+                }
+            } label: {
+                Label(rendered ? "Show Source" : "Render Markdown",
+                      systemImage: rendered ? "chevron.left.forwardslash.chevron.right" : "eye")
+            }
+            .help(rendered ? "Show Source" : "Render Markdown")
+        }
+    }
+
     private struct LoadKey: Hashable {
         let path: String
         let tabWidth: Int
@@ -173,8 +202,9 @@ struct SnapshotView: View {
                     if isText {
                         Divider()
                         HStack {
+                            markdownToggle.labelStyle(.iconOnly)
                             Button { model.openFind() } label: { Label("Find", systemImage: "magnifyingglass") }
-                            Toggle(isOn: $model.wrapLines) { Label("Wrap Lines", systemImage: "text.alignleft") }
+                            Toggle(isOn: $model.wrapLines) { Label("Wrap Lines", systemImage: "text.alignleft") }.disabled(rendered)
                             Toggle(isOn: $model.showBlame) { Label("Blame", systemImage: "person.text.rectangle") }
                             Spacer()
                             if let blob { Text(blob.formattedSize).foregroundStyle(.secondary) }
@@ -214,6 +244,7 @@ struct SnapshotView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if isText {
+                    markdownToggle
                     if model.isLoadingBlame { ProgressView().controlSize(.small) }
                     Toggle(isOn: $model.showBlame) {
                         Label("Blame", systemImage: "person.text.rectangle")
@@ -283,6 +314,15 @@ struct SnapshotView: View {
             if isText, let doc = model.document {
                 if doc.unified.rows.isEmpty {
                     ContentUnavailableView("Empty File", systemImage: "doc")
+                } else if rendered, let data = blob.data, let source = String(data: data, encoding: .utf8) {
+                    ScrollView {
+                        MarkdownView(source: source)
+                            .appFont(.body)
+                            .frame(maxWidth: 820, alignment: .leading)
+                            .padding(20)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .id(model.source)
                 } else {
                     DiffRowsView(model: model, document: doc, version: model.resultVersion, isFilePreview: true)
                         .id(model.source)

@@ -9,6 +9,7 @@ struct CommitDetailView: View {
     var accent: Color = Palette.accent
 
     @AppStorage(CommitFilesViewMode.storageKey) private var filesMode = CommitFilesViewMode.tree
+    @AppStorage(MarkdownDocument.enabledKey) private var renderMarkdown = true
     @State private var files: [CommitFile] = []
     @State private var loadingFiles = false
     @State private var filesError: String?
@@ -138,16 +139,28 @@ struct CommitDetailView: View {
 
     private var message: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(commit.subject)
-                .appFont(.subtitle, .semibold)
+            Group {
+                if renderMarkdown {
+                    MarkdownView(source: commit.subject, inline: true)
+                } else {
+                    Text(verbatim: commit.subject)
+                }
+            }
+            .appFont(.subtitle, .semibold)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            if !commit.body.isEmpty {
+                Group {
+                    if renderMarkdown {
+                        MarkdownView(source: commit.body)
+                    } else {
+                        Text(verbatim: commit.body)
+                    }
+                }
+                .appFont(.row)
+                .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            if !commit.body.isEmpty {
-                Text(commit.body)
-                    .appFont(.row)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

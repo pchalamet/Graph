@@ -5,6 +5,7 @@ struct DiffSettingsView: View {
     @AppStorage(DiffPreferences.wrapLinesKey) private var wrapLines = DiffPreferences.defaultWrapLines
     @AppStorage(DiffPreferences.ignoreWhitespaceKey) private var ignoreWhitespace = DiffPreferences.defaultIgnoreWhitespace
     @AppStorage(SyntaxSettings.enabledKey) private var syntaxEnabled = true
+    @AppStorage(MarkdownDocument.enabledKey) private var renderMarkdown = true
 
     var body: some View {
         Form {
@@ -26,6 +27,10 @@ struct DiffSettingsView: View {
             }
 
             Section("Code") {
+                Toggle(isOn: $renderMarkdown) {
+                    SettingLabel("Render Markdown",
+                                 detail: "Show formatted Markdown in file previews and commit messages. Diffs always show the source.")
+                }
                 Toggle(isOn: $syntaxEnabled) {
                     SettingLabel("Colour code by language",
                                  detail: "Highlights common programming languages, scripts, markup and configuration files. Unsupported files and very large content stay plain.")
@@ -37,6 +42,7 @@ struct DiffSettingsView: View {
                 wrapLines = DiffPreferences.defaultWrapLines
                 ignoreWhitespace = DiffPreferences.defaultIgnoreWhitespace
                 syntaxEnabled = true
+                renderMarkdown = true
             }
         }
         .settingsPane()
@@ -44,6 +50,6 @@ struct DiffSettingsView: View {
 
     private var isDefault: Bool {
         mode == DiffPreferences.defaultMode && wrapLines == DiffPreferences.defaultWrapLines
-            && ignoreWhitespace == DiffPreferences.defaultIgnoreWhitespace && syntaxEnabled
+            && ignoreWhitespace == DiffPreferences.defaultIgnoreWhitespace && syntaxEnabled && renderMarkdown
     }
 }

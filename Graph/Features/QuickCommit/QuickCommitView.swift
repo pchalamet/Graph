@@ -875,6 +875,7 @@ struct QuickCommitView: View {
                     .focused($focusedField, equals: .summary)
 
                 subjectCounter
+                CommitMarkdownPreview(summary: model.summary, details: model.details)
                 generateButton
             }
 

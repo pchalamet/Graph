@@ -327,6 +327,7 @@ private struct CommitComposer: View {
                     .appFont(.body, .medium)
                     .focused($summaryFocused)
                 subjectCounter
+                CommitMarkdownPreview(summary: draft.summary, details: draft.details)
                 generateButton
             }
             Divider().opacity(0.5)
