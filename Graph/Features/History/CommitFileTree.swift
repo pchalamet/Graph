@@ -1,9 +1,45 @@
 import Foundation
 
-enum CommitFilesViewMode: String {
-    case tree, list
+/// How commit details are displayed in the commit graph.
+enum CommitInspectorStyle: String, CaseIterable, Identifiable, Sendable {
+    case rightPanel
+    // Preserve the saved choice from the former inline layout.
+    case bottomPanel = "inline"
+
+    static let storageKey = "graph.commitInspectorStyle"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .rightPanel: "Right Panel"
+        case .bottomPanel: "Bottom Panel"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .rightPanel: "sidebar.right"
+        case .bottomPanel: "rectangle.bottomthird.inset.filled"
+        }
+    }
+}
+
+/// Changed files share the same presentation in both placements.
+enum CommitFilesViewMode: String, CaseIterable, Identifiable, Sendable {
+    case tree
+    case list
 
     static let storageKey = "graph.commitFilesViewMode"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .tree: "Tree View"
+        case .list: "List View"
+        }
+    }
 
     var symbol: String { self == .tree ? "list.bullet.indent" : "list.bullet" }
     var toggleTitle: String { self == .tree ? "List Changed Files" : "Group Changed Files by Folder" }

@@ -7,6 +7,7 @@ struct CommitDetailView: View {
     @Bindable var store: RepositoryStore
     let commit: Commit
     var accent: Color = Palette.accent
+    var bottom = false
 
     @AppStorage(CommitFilesViewMode.storageKey) private var filesMode = CommitFilesViewMode.tree
     @AppStorage(MarkdownDocument.enabledKey) private var renderMarkdown = true
@@ -22,18 +23,32 @@ struct CommitDetailView: View {
 
     var body: some View {
         Group {
-            if store.showCommitFileTree {
-                SnapshotSidebar(repo: store.repo, sha: commit.id, path: store.commitPreview?.source.path,
-                                select: { browser.preview(commit.id, $0, showFile: true) },
-                                focusFilterToken: 0, close: { store.commitPreview = nil },
-                                backToChanges: toggleTree)
-                    .id(commit.id)
+            if bottom {
+                HStack(spacing: 0) {
+                    ScrollView { metadata.padding(12) }
+                    Divider()
+                    if store.showCommitFileTree {
+                        snapshot
+                    } else {
+                        fileSection.padding(12)
+                    }
+                }
+            } else if store.showCommitFileTree {
+                snapshot
             } else {
                 details
             }
         }
         .background(Color(nsColor: Palette.commitDetailBackground))
         .task(id: commit.id) { await loadFiles() }
+    }
+
+    private var snapshot: some View {
+        SnapshotSidebar(repo: store.repo, sha: commit.id, path: store.commitPreview?.source.path,
+                        select: { browser.preview(commit.id, $0, showFile: true) },
+                        focusFilterToken: 0, close: { store.commitPreview = nil },
+                        backToChanges: toggleTree)
+            .id(commit.id)
     }
 
     private func toggleTree() {
@@ -44,15 +59,21 @@ struct CommitDetailView: View {
     private var details: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                header
-                if !badges.isEmpty { refsRow }
-                message
+                metadata
                 Divider()
                     .opacity(0.5)
                     .padding(.horizontal, 2)
                 fileSection
             }
             .padding(12)
+        }
+    }
+
+    private var metadata: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            if !badges.isEmpty { refsRow }
+            message
         }
     }
 
@@ -201,20 +222,28 @@ struct CommitDetailView: View {
             }
             .padding(.horizontal, 2)
 
-            if loadingFiles && files.isEmpty {
-                HStack { ProgressView().controlSize(.small); Text("Loading files…").foregroundStyle(.secondary) }
-                    .appFont(.control).padding(8)
-            } else if let filesError {
-                Label(filesError, systemImage: "exclamationmark.triangle").appFont(.control).foregroundStyle(.secondary)
-            } else if files.isEmpty {
-                Text("No file changes").appFont(.control).foregroundStyle(.secondary).padding(8)
-            } else if filesMode == .tree {
-                ChangedFilesTree(files: files) { file in fileRow(file, showDirectory: false) }
-                    .id(commit.id)
+            if bottom {
+                ScrollView { fileRows }
             } else {
-                LazyVStack(spacing: 1) {
-                    ForEach(files) { file in fileRow(file, showDirectory: true) }
-                }
+                fileRows
+            }
+        }
+    }
+
+    @ViewBuilder private var fileRows: some View {
+        if loadingFiles && files.isEmpty {
+            HStack { ProgressView().controlSize(.small); Text("Loading files…").foregroundStyle(.secondary) }
+                .appFont(.control).padding(8)
+        } else if let filesError {
+            Label(filesError, systemImage: "exclamationmark.triangle").appFont(.control).foregroundStyle(.secondary)
+        } else if files.isEmpty {
+            Text("No file changes").appFont(.control).foregroundStyle(.secondary).padding(8)
+        } else if filesMode == .tree {
+            ChangedFilesTree(files: files) { file in fileRow(file, showDirectory: false) }
+                .id(commit.id)
+        } else {
+            LazyVStack(spacing: 1) {
+                ForEach(files) { file in fileRow(file, showDirectory: true) }
             }
         }
     }

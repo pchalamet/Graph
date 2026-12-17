@@ -305,7 +305,8 @@ struct FixedTrailingSplit<Leading: View, Trailing: View>: View {
 }
 
 /// A one-point rule with a wider hit target above the adjacent AppKit tables.
-private struct InspectorDivider: NSViewRepresentable {
+struct InspectorDivider: NSViewRepresentable {
+    var axis: Axis = .horizontal
     let changed: (CGFloat) -> Void
     let ended: (CGFloat) -> Void
 
@@ -321,22 +322,32 @@ private struct InspectorDivider: NSViewRepresentable {
 
         override func draw(_ dirtyRect: NSRect) {
             NSColor.separatorColor.setFill()
-            NSRect(x: bounds.midX - 0.5, y: 0, width: 1, height: bounds.height).fill()
+            if actions?.axis == .vertical {
+                NSRect(x: 0, y: bounds.midY - 0.5, width: bounds.width, height: 1).fill()
+            } else {
+                NSRect(x: bounds.midX - 0.5, y: 0, width: 1, height: bounds.height).fill()
+            }
         }
 
-        override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+        private func coordinate(_ event: NSEvent) -> CGFloat {
+            actions?.axis == .vertical ? -event.locationInWindow.y : event.locationInWindow.x
+        }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: actions?.axis == .vertical ? .resizeUpDown : .resizeLeftRight)
+        }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) { start = event.locationInWindow.x }
+        override func mouseDown(with event: NSEvent) { start = coordinate(event) }
 
         override func mouseDragged(with event: NSEvent) {
             guard let start else { return }
-            actions?.changed(event.locationInWindow.x - start)
+            actions?.changed(coordinate(event) - start)
         }
 
         override func mouseUp(with event: NSEvent) {
             guard let start else { return }
             self.start = nil
-            actions?.ended(event.locationInWindow.x - start)
+            actions?.ended(coordinate(event) - start)
         }
     }
 }

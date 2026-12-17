@@ -428,6 +428,58 @@ final class ChangesViewHostingTests: XCTestCase {
         XCTAssertEqual(selections.count, 1)
     }
 
+    func testBottomInspectorPlacementAndResize() async throws {
+        let temp = try await TempRepo(initialFiles: ["a.txt": "hello"])
+        let store = RepositoryStore(repo: temp.repo)
+        await store.reload()
+        let sha = try XCTUnwrap(store.headSHA)
+        store.selectedCommitID = sha
+        store.showCommitInspector = false
+        let suite = "GraphTests.bottom.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let attribute = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+        let previous = NSApp.accessibilityAttributeValue(attribute) as? Bool ?? false
+        NSApp.accessibilitySetValue(true, forAttribute: attribute)
+        defer { NSApp.accessibilitySetValue(previous, forAttribute: attribute) }
+        let (window, hv) = host(CommitGraphView(store: store).defaultAppStorage(defaults),
+                                size: CGSize(width: 840, height: 600))
+        defer { window.close() }
+
+        func press(_ id: String) async throws {
+            try await settle(hv, until: { find(id, in: hv) != nil }, seconds: 3)
+            let button = try XCTUnwrap(find(id, in: hv))
+            XCTAssertTrue(button.accessibilityPerformPress?() ?? false)
+        }
+        try await press("commit-placement:inline")
+        try await press("commit-diff:a.txt")
+        XCTAssertEqual(store.commitPreview?.source.path, "a.txt")
+        XCTAssertEqual(defaults.string(forKey: CommitInspectorStyle.storageKey), "inline")
+        let graph = try XCTUnwrap(descendants(CommitHistoryContainer.self, in: hv).first)
+        let height = graph.bounds.height
+        let divider = try XCTUnwrap(descendants(InspectorDivider.Handle.self, in: hv).first)
+        let point = divider.convert(NSPoint(x: divider.bounds.midX, y: divider.bounds.midY), to: nil)
+        window.makeKeyAndOrderFront(nil)
+        for (type, dy) in [(NSEvent.EventType.leftMouseDown, 0.0), (.leftMouseDragged, -50.0), (.leftMouseUp, -50.0)] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: point.x, y: point.y + dy),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            NSApp.sendEvent(event)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try await settle(hv, until: { graph.bounds.height == height + 50 })
+        XCTAssertEqual(graph.bounds.height, height + 50, accuracy: 1)
+        XCTAssertEqual(defaults.double(forKey: "graph.commitDetails.bottomHeight"), 216, accuracy: 1)
+        try await press("commit-placement:rightPanel")
+        try await settle(hv, until: { graph.bounds.height > height + 200 })
+        XCTAssertGreaterThan(graph.bounds.height, height + 200)
+        XCTAssertEqual(store.selectedCommitID, sha)
+        XCTAssertEqual(store.commitPreview?.source.path, "a.txt")
+        try await press("commit-placement:inline")
+        try await settle(hv, until: { graph.bounds.height == height + 50 })
+        XCTAssertEqual(graph.bounds.height, height + 50, accuracy: 1)
+    }
+
     func testHistoryInspectorDragToCloseAndReopen() async throws {
         let temp = try await TempRepo(initialFiles: ["a.txt": "hello"])
         let store = RepositoryStore(repo: temp.repo)

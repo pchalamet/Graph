@@ -206,6 +206,7 @@ struct ViewCommands: Commands {
     @FocusedValue(\.workspaceStore) private var workspace
     @FocusedValue(\.diffWindowActions) private var diffActions
     @AppStorage(WorkspaceSettings.showTabBarKey) private var showTabBar = WorkspaceSettings.showTabBarDefault
+    @AppStorage(CommitInspectorStyle.storageKey) private var inspectorStyleRaw = CommitInspectorStyle.rightPanel.rawValue
 
     private var filterTitle: String {
         guard let diffActions else { return "Filter Sidebar…" }
@@ -267,6 +268,13 @@ struct ViewCommands: Commands {
             }
             .keyboardShortcut("b", modifiers: [.command, .shift])
             .disabled(diffActions == nil && !(store?.isShowingHistory ?? false))
+
+            Picker("Commit Details Style", selection: $inspectorStyleRaw) {
+                ForEach(CommitInspectorStyle.allCases) { style in
+                    Text(style.title).tag(style.rawValue)
+                }
+            }
+            .disabled(store == nil)
         }
 
         CommandGroup(after: .sidebar) {

@@ -122,6 +122,7 @@ struct CommitGraphView: View {
     /// Width tiers, updated only when a threshold is crossed (never per resize frame).
     @State private var listTier = ListTier.wide
     @State private var headerTier = 0
+    @AppStorage(CommitInspectorStyle.storageKey) private var inspectorStyle = CommitInspectorStyle.rightPanel
 
     @FocusState private var searchFocused: Bool
 
@@ -262,7 +263,7 @@ struct CommitGraphView: View {
     }
 
     private static func headerTier(for width: CGFloat) -> Int {
-        width >= 860 ? 0 : width >= 680 ? 1 : width >= 560 ? 2 : 3
+        width >= 920 ? 0 : width >= 740 ? 1 : width >= 620 ? 2 : 3
     }
 
     private func headerRow(
@@ -305,6 +306,9 @@ struct CommitGraphView: View {
             searchField(width: searchWidth)
 
             filterButton
+            InspectorStyleToggle(current: $inspectorStyle) {
+                if !store.showCommitInspector || !store.hasSelectedCommit { store.toggleRightInspector() }
+            }
         }
     }
 
@@ -644,7 +648,14 @@ struct CommitGraphView: View {
     private func tableActions(commits: [CommitRowModel]) -> CommitGraphTableActions {
         CommitGraphTableActions(
             onSelectUncommitted: { store.sidebarSelection = .changes },
-            onClickCommit: { select($0) },
+            onClickCommit: { id in
+                if inspectorStyle == .bottomPanel && store.selectedCommitID == id && store.showCommitInspector {
+                    store.secondarySelectedCommitID = nil
+                    store.showCommitInspector = false
+                } else {
+                    select(id)
+                }
+            },
             onCommandClickCommit: { commandSelect($0) },
             onMoveSelection: { id in
                 store.secondarySelectedCommitID = nil
@@ -1208,7 +1219,39 @@ private struct CommitGraphListHost: View {
         )
     }
 
+    @AppStorage(CommitInspectorStyle.storageKey) private var inspectorStyle = CommitInspectorStyle.rightPanel
+    @AppStorage("graph.commitDetails.bottomHeight") private var savedHeight = 266.0
+    @State private var dragOffset: CGFloat = 0
+
     var body: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                table.frame(minHeight: 0, maxHeight: .infinity)
+                if inspectorStyle == .bottomPanel, store.showCommitInspector, let commit = store.selectedCommit {
+                    let available = max(0, geometry.size.height - 1)
+                    let minimum = min(150, available / 2)
+                    let maximum = available - min(5 * GraphMetrics.rowHeight, available / 2)
+                    let height = min(maximum, max(minimum, savedHeight))
+                    InspectorDivider(axis: .vertical) { delta in
+                        dragOffset = delta
+                    } ended: { delta in
+                        dragOffset = 0
+                        if height - delta < minimum / 2 {
+                            store.showCommitInspector = false
+                        } else {
+                            savedHeight = min(maximum, max(minimum, height - delta))
+                        }
+                    }
+                    .frame(height: 9).padding(.vertical, -4).zIndex(1)
+                    CommitDetailView(store: store, commit: commit, accent: store.selectedCommitAccent, bottom: true)
+                        .frame(height: min(maximum, max(minimum, height - dragOffset)))
+                        .clipped()
+                }
+            }
+        }
+    }
+
+    private var table: some View {
         CommitGraphTableView(
             snapshot: CommitGraphTableSnapshot(
                 repoID: store.id,
@@ -1227,6 +1270,48 @@ private struct CommitGraphListHost: View {
             actions: actions,
             preview: store.commitPreview
         )
+    }
+}
+
+/// Compact Liquid Glass capsule toggle for choosing between Right Panel and Bottom Panel commit details.
+private struct InspectorStyleToggle: View {
+    @Binding var current: CommitInspectorStyle
+    let show: () -> Void
+    @State private var hovered: CommitInspectorStyle?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(CommitInspectorStyle.allCases) { option in
+                let isSelected = current == option
+                let isHovered = hovered == option
+                Button {
+                    current = option
+                    show()
+                } label: {
+                    Image(systemName: option.symbol)
+                        .appFont(.caption, isSelected ? .semibold : .regular)
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.75))
+                        .frame(width: 24, height: 20)
+                        .background(
+                            isSelected
+                                ? Color.primary.opacity(0.14)
+                                : (isHovered ? Color.primary.opacity(0.06) : .clear),
+                            in: Capsule()
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovered = $0 ? option : (hovered == option ? nil : hovered) }
+                .pointingHandCursor()
+                .help("Commit Details: \(option.title)")
+                .accessibilityIdentifier("commit-placement:\(option.rawValue)")
+                .accessibilityLabel("Commit Details: \(option.title)")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .glassCapsule()
+        .fixedSize()
     }
 }
 

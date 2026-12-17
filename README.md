@@ -43,7 +43,7 @@ Graph uses libgit2 for local HEAD, single-commit and file preview reads. It fall
 | | Module | What it does |
 |---|---|---|
 | 🌿 | **Commit Graph** | Multi-lane colored branch history rendered in a virtualized AppKit `NSTableView` with CoreGraphics cells and O(1) row heights—staying inside an 8.3 ms frame budget at 120 Hz. |
-| 📄 | **Commit previews** | Browse changed files as a list or by folder in the right inspector. Click a file to preview its diff, or use the folder button to browse all files at that commit. Press Escape to return to history. |
+| 📄 | **Commit previews** | Browse changed files as a list or by folder in the right or bottom panel. Click a file to preview its diff, or use the folder button to browse all files at that commit. Press Escape to return to history. |
 | 🔀 | **Diff & Compare** | Side-by-Side, Blocks, and Unified diffs with word-level LCS highlights, curved connector ribbons, Tree-sitter syntax highlighting for [31 languages and formats](docs/SYNTAX_HIGHLIGHTING.md), including JSX/TSX and embedded code, visual binary diff, and A/B file history. |
 | ✏️ | **Working Copy & Staging** | Stage or unstage files with checkboxes in Changes, review the staged and unstaged diffs, and stage, unstage, or discard individual hunks and lines. Amend commits in place. |
 | 👤 | **Commit Identity** | Set your global name and email in Settings → Git. Override either field in Repository → Commit Identity, or click the identity beside Commit in Changes or Quick Commit. |

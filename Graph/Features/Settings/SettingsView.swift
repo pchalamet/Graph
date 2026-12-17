@@ -72,7 +72,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance:
             ["theme", "dark", "light", "system", "font", "typography", "code", "ligatures", "tab width", "line height", "scale", "zoom", "size"]
         case .history:
-            ["commit", "remote branches", "limit", "graph"]
+            ["commit", "inspector", "bottom panel", "right panel", "remote branches", "limit", "graph"]
         case .diff:
             ["side by side", "unified", "wrap", "whitespace", "syntax", "highlight", "language"]
         case .git:

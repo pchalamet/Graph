@@ -190,6 +190,7 @@ struct RepositoryContentView: View {
     let store: RepositoryStore?
     @Bindable var workspace: WorkspaceStore
     @Environment(\.displayScale) private var displayScale
+    @AppStorage(CommitInspectorStyle.storageKey) private var inspectorStyle = CommitInspectorStyle.rightPanel
     /// Last measured compact state. `onGeometryChange` only fires when it flips, so a store that takes over this
     /// view on a tab switch is told explicitly.
     @State private var isCompact = false
@@ -281,7 +282,7 @@ struct RepositoryContentView: View {
 
     private var showsCommitInspector: Bool {
         guard let store else { return false }
-        return store.isShowingHistory && store.showCommitInspector && store.hasSelectedCommit
+        return inspectorStyle == .rightPanel && store.isShowingHistory && store.showCommitInspector && store.hasSelectedCommit
     }
 }
 
