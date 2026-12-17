@@ -189,14 +189,9 @@ private struct WorkspaceWindowAccessor: NSViewRepresentable {
 struct RepositoryContentView: View {
     let store: RepositoryStore?
     @Bindable var workspace: WorkspaceStore
-    @AppStorage(CommitInspectorStyle.storageKey) private var inspectorStyleRaw = CommitInspectorStyle.rightPanel.rawValue
     /// Last measured compact state. `onGeometryChange` only fires when it flips, so a store that takes over this
     /// view on a tab switch is told explicitly.
     @State private var isCompact = false
-
-    private var inspectorStyle: CommitInspectorStyle {
-        CommitInspectorStyle(rawValue: inspectorStyleRaw) ?? .rightPanel
-    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $workspace.columnVisibility) {
@@ -288,15 +283,12 @@ struct RepositoryContentView: View {
         Binding(
             get: {
                 guard let store else { return false }
-                return inspectorStyle == .rightPanel
-                    && store.isShowingHistory
+                return store.isShowingHistory
                     && store.showCommitInspector
                     && store.hasSelectedCommit
             },
             set: { newValue in
-                if inspectorStyle == .rightPanel {
-                    store?.showCommitInspector = newValue
-                }
+                store?.showCommitInspector = newValue
             }
         )
     }
@@ -459,12 +451,9 @@ private struct DetailPaneHost: View {
 /// body (split view, toolbar, tab strip) does not depend on which commit is selected.
 private struct CommitInspectorHost: View {
     let store: RepositoryStore
-    @AppStorage(CommitInspectorStyle.storageKey) private var inspectorStyleRaw = CommitInspectorStyle.rightPanel.rawValue
 
     var body: some View {
-        // The split view builds inspector content even while the panel is closed (bottom panel style); don't build the
-        // detail then. Only the style is checked: the panel's own presentation state decides when it slides shut.
-        if inspectorStyleRaw == CommitInspectorStyle.rightPanel.rawValue, let commit = store.selectedCommit {
+        if let commit = store.selectedCommit {
             CommitDetailView(store: store, commit: commit, accent: store.selectedCommitAccent)
         }
     }

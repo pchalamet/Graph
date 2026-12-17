@@ -351,54 +351,6 @@ final class ChangesViewHostingTests: XCTestCase {
         }
     }
 
-    func testBottomPanelPreviewsDiffAndSnapshotInPlace() async throws {
-        let temp = try await TempRepo(initialFiles: ["a.txt": "before", "b.txt": "unchanged"])
-        try temp.write("a.txt", "after")
-        try await temp.commitAll("edit a")
-        let store = RepositoryStore(repo: temp.repo)
-        await store.reload()
-        store.selectedCommitID = try XCTUnwrap(store.headSHA)
-        store.showCommitInspector = true
-        let suite = "GraphTests.preview.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(CommitInspectorStyle.bottomPanel.rawValue, forKey: CommitInspectorStyle.storageKey)
-        let (window, hv) = host(CommitGraphView(store: store).defaultAppStorage(defaults))
-        defer { window.close() }
-        func files() -> InlineCommitFilesTableView? {
-            descendants(InlineCommitFilesTableView.self, in: hv).first
-        }
-        func text() -> [String] {
-            let table = descendants(DiffNSTableView.self, in: hv).first
-            return table?.coordinator?.snapshot.layout.rows.compactMap { $0.right?.text } ?? []
-        }
-        try await settle(hv, until: { files()?.numberOfRows == 1 }, seconds: 3)
-        let split = try XCTUnwrap(descendants(CommitHistoryContainer.self, in: hv).first)
-        let panel = try XCTUnwrap(split.panel)
-        let list = try XCTUnwrap(files())
-        list.onClickRow?(0)
-        try await settle(hv, until: { text().contains("after") }, seconds: 3)
-        XCTAssertTrue(text().contains("after"))
-        XCTAssertTrue(split.scrollView.isHidden)
-        XCTAssertNil(store.diffRequest)
-        let button = panel.snapshotButton
-        XCTAssertTrue(button.sendAction(button.action, to: button.target))
-        try await settle(hv, until: { list.numberOfRows == 2 }, seconds: 3)
-        list.onClickRow?(1)
-        try await settle(hv, until: { text() == ["unchanged"] }, seconds: 3)
-        XCTAssertEqual(text(), ["unchanged"])
-        XCTAssertNil(store.diffRequest)
-        XCTAssertTrue(split.panel === panel)
-        list.onClickRow?(0)
-        try await settle(hv, until: { text() == ["after"] }, seconds: 3)
-        XCTAssertEqual(text(), ["after"])
-        store.commitPreview = nil
-        try await settle(hv, until: { !split.scrollView.isHidden })
-        XCTAssertFalse(split.scrollView.isHidden)
-        XCTAssertTrue(files() === list)
-        XCTAssertTrue(descendants(DiffNSTableView.self, in: hv).isEmpty)
-    }
-
     private func find(_ id: String, in element: AnyObject) -> AnyObject? {
         if element.accessibilityIdentifier?() == id { return element }
         for child in element.accessibilityChildren?() ?? [] {
@@ -434,6 +386,95 @@ final class ChangesViewHostingTests: XCTestCase {
         XCTAssertNil(store.diffRequest)
     }
 
+    func testLargeSnapshotTableReusesCellsAndFilters() async throws {
+        let files = (0..<50_000).map {
+            CommitFile(path: "src/file\($0).swift", oldPath: nil, status: .unmodified, additions: 0, deletions: 0)
+        }
+        let snapshot = CommitSnapshot(files: files, submodules: [files[0].path: "abc"], links: [files[1].path])
+        let rows = await CommitFileDisplayRow.treeRows(for: files)
+        let tree = SnapshotTree(sha: "test", snapshot: snapshot, rows: rows)
+        var selections: [String] = []
+        func view(_ filter: String = "", path: String? = nil) -> SnapshotTable {
+            SnapshotTable(tree: tree, filter: filter, path: path, select: { selections.append($0) })
+        }
+        let (window, hv) = host(view(), size: CGSize(width: 300, height: 480))
+        defer { window.close() }
+        try await settle(hv, until: { !descendants(SnapshotCell.self, in: hv).isEmpty })
+        let table = try XCTUnwrap(descendants(NSTableView.self, in: hv).first)
+        XCTAssertEqual(table.numberOfRows, 50_001)
+        XCTAssertFalse(table is NSOutlineView)
+        XCTAssertLessThan(descendants(SnapshotCell.self, in: hv).count, 60)
+        XCTAssertEqual(table.delegate?.tableView?(table, shouldSelectRow: 1), false)
+        let folder = try XCTUnwrap(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        let disclosure = try XCTUnwrap(descendants(NSButton.self, in: folder).first)
+        disclosure.performClick(nil)
+        try await settle(hv, until: { table.numberOfRows == 1 }, seconds: 3)
+        XCTAssertEqual(table.numberOfRows, 1)
+        hv.rootView = view("file49999")
+        try await settle(hv, until: { (table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? SnapshotCell)?.textField?.stringValue == files[49_999].path }, seconds: 3)
+        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        XCTAssertEqual(selections, [files[49_999].path])
+        hv.rootView = view()
+        try await settle(hv, until: { (table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? SnapshotCell)?.textField?.stringValue == "src" })
+        let restored = try XCTUnwrap(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        try XCTUnwrap(descendants(NSButton.self, in: restored).first).performClick(nil)
+        try await settle(hv, until: { table.numberOfRows == 50_001 })
+        XCTAssertEqual(table.numberOfRows, 50_001)
+        hv.rootView = view(path: files[49_999].path)
+        try await settle(hv, until: { table.selectedRow == 50_000 })
+        XCTAssertEqual(table.selectedRow, 50_000)
+        XCTAssertTrue(NSLocationInRange(50_000, table.rows(in: table.visibleRect)))
+        XCTAssertLessThan(descendants(SnapshotCell.self, in: hv).count, 60)
+        XCTAssertEqual(selections.count, 1)
+    }
+
+    func testRightInspectorSwitchesChangedFilesBetweenTreeAndList() async throws {
+        let temp = try await TempRepo(initialFiles: ["keep.txt": "unchanged"])
+        try temp.write("src/lib/a.txt", "added")
+        try await temp.commitAll("add nested file")
+        let store = RepositoryStore(repo: temp.repo)
+        await store.reload()
+        store.selectedCommitID = try XCTUnwrap(store.headSHA)
+        store.showCommitInspector = true
+        let commit = try XCTUnwrap(store.selectedCommit)
+        let suite = "GraphTests.fileMode.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("list", forKey: CommitFilesViewMode.storageKey)
+        let attribute = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+        let previous = NSApp.accessibilityAttributeValue(attribute) as? Bool ?? false
+        NSApp.accessibilitySetValue(true, forAttribute: attribute)
+        defer { NSApp.accessibilitySetValue(previous, forAttribute: attribute) }
+        let (window, hv) = host(CommitDetailView(store: store, commit: commit).defaultAppStorage(defaults),
+                                size: CGSize(width: 270, height: 700))
+        defer { window.close() }
+
+        let file = "commit-diff:src/lib/a.txt"
+        let folder = "commit-folder:src/lib"
+        func press(_ id: String) throws {
+            let button = try XCTUnwrap(find(id, in: hv))
+            XCTAssertTrue(button.accessibilityPerformPress?() ?? false)
+        }
+        try await settle(hv, until: { find(file, in: hv) != nil })
+        XCTAssertNil(find(folder, in: hv))
+        try press(file)
+        try press("commit-files-mode")
+        try await settle(hv, until: { find(folder, in: hv) != nil })
+        XCTAssertEqual(defaults.string(forKey: CommitFilesViewMode.storageKey), "tree")
+        XCTAssertFalse(store.showCommitFileTree)
+        XCTAssertNil(find("commit-diff:keep.txt", in: hv))
+        XCTAssertNotNil(find(file, in: hv))
+        try press(folder)
+        try await settle(hv, until: { find(file, in: hv) == nil })
+        XCTAssertNil(find(file, in: hv))
+        try press("commit-files-mode")
+        try await settle(hv, until: { find(file, in: hv) != nil })
+        XCTAssertNotNil(find(file, in: hv))
+        XCTAssertNil(find(folder, in: hv))
+        XCTAssertEqual(store.commitPreview?.source.path, "src/lib/a.txt")
+        XCTAssertEqual(defaults.string(forKey: CommitFilesViewMode.storageKey), "list")
+    }
+
     func testRightInspectorPreviewsDiffAndSnapshotInPlace() async throws {
         let temp = try await TempRepo(initialFiles: ["a.txt": "before", "b.txt": "unchanged"])
         try temp.write("a.txt", "after")
@@ -446,7 +487,6 @@ final class ChangesViewHostingTests: XCTestCase {
         let suite = "GraphTests.rightPreview.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(CommitInspectorStyle.rightPanel.rawValue, forKey: CommitInspectorStyle.storageKey)
         let attribute = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
         let previous = NSApp.accessibilityAttributeValue(attribute) as? Bool ?? false
         NSApp.accessibilitySetValue(true, forAttribute: attribute)
@@ -462,8 +502,8 @@ final class ChangesViewHostingTests: XCTestCase {
             return table?.coordinator?.snapshot.layout.rows.compactMap { $0.right?.text } ?? []
         }
         try await settle(hv, until: { find("commit-diff:a.txt", in: hv) != nil }, seconds: 3)
-        let split = try XCTUnwrap(descendants(CommitHistoryContainer.self, in: hv).first)
-        XCTAssertNil(split.panel)
+        let container = try XCTUnwrap(descendants(CommitHistoryContainer.self, in: hv).first)
+        XCTAssertEqual(container.scrollView.frame, container.bounds)
         let file = try XCTUnwrap(find("commit-diff:a.txt", in: hv))
         XCTAssertTrue(file.accessibilityPerformPress?() ?? false)
         try await settle(hv, until: { text().contains("after") }, seconds: 3)
@@ -486,7 +526,7 @@ final class ChangesViewHostingTests: XCTestCase {
         let toggle = try XCTUnwrap(find("commit-file-tree", in: hv))
         XCTAssertTrue(toggle.accessibilityPerformPress?() ?? false)
         func tree() -> NSTableView? {
-            descendants(NSTableView.self, in: hv).first { !$0.isDescendant(of: split) && $0.numberOfRows == 2 }
+            descendants(NSTableView.self, in: hv).first { !$0.isDescendant(of: container) && $0.numberOfRows == 2 }
         }
         try await settle(hv, until: { tree() != nil }, seconds: 3)
         let list = try XCTUnwrap(tree())
@@ -496,8 +536,8 @@ final class ChangesViewHostingTests: XCTestCase {
         XCTAssertNil(store.diffRequest)
         XCTAssertTrue(store.showCommitInspector)
         store.showCommitInspector = false
-        try await settle(hv, until: { !split.scrollView.isHidden })
-        XCTAssertFalse(split.scrollView.isHidden)
+        try await settle(hv, until: { !container.scrollView.isHidden })
+        XCTAssertFalse(container.scrollView.isHidden)
         XCTAssertNil(store.commitPreview)
     }
 

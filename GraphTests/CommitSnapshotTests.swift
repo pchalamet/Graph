@@ -40,7 +40,7 @@ final class CommitSnapshotTests: XCTestCase {
         try t.write("src/a b.txt", "working copy")
         let snapshot = try await t.repo.snapshot(sha)
         XCTAssertEqual(Set(snapshot.files.map(\.path)), ["src/a b.txt", ".config"])
-        let rows = CommitFileDisplayRow.build(from: snapshot.files, mode: .tree)
+        let rows = CommitFileDisplayRow.build(from: snapshot.files)
         XCTAssertEqual(rows.first, .folder(name: "src", fullPath: "src", depth: 0))
         let blob = try await t.repo.fileBlob(path: "src/a b.txt", revision: sha)
         XCTAssertEqual(blob.data, Data("old".utf8))

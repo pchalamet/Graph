@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 extension DiffWindowRequest {
     static func file(repoPath: String, sha: String, path: String) -> Self {
@@ -28,7 +29,6 @@ struct CommitBrowser {
         let perform: @MainActor () -> Void
     }
 
-    /// The SwiftUI inspector and AppKit bottom panel share the same actions and ordering.
     func fileActions(at sha: String, for file: CommitFile) -> [FileAction] {
         let path = file.path
         var actions = [FileAction(title: "Open Diff") { preview(sha, path, showFile: false) }]
@@ -274,22 +274,10 @@ struct SnapshotSidebar: View {
     let focusFilterToken: Int
     let close: () -> Void
     var backToChanges: (() -> Void)?
-    @State private var tree: CommitSnapshot?
-    @State private var rows: [CommitFileDisplayRow] = []
-    @State private var collapsed = Set<String>()
+    @State private var tree: SnapshotTree?
     @State private var filter = ""
     @State private var failure: String?
     @FocusState private var focused: Bool
-
-    private var visible: [CommitFileDisplayRow] {
-        if !filter.isEmpty {
-            return rows.filter {
-                if case .file(let file, _, _, _) = $0 { return file.path.localizedCaseInsensitiveContains(filter) }
-                return false
-            }
-        }
-        return collapsed.isEmpty ? rows : CommitFileDisplayRow.visibleRows(rows, collapsing: collapsed)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -307,40 +295,7 @@ struct SnapshotSidebar: View {
             if let failure {
                 Text(failure).padding()
             } else if let tree {
-                ScrollViewReader { proxy in
-                    List(visible, id: \.treePath, selection: selection) { row in
-                        switch row {
-                        case .folder(let name, let folder, let depth):
-                            Button {
-                                if !collapsed.insert(folder).inserted { collapsed.remove(folder) }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: collapsed.contains(folder) ? "chevron.right" : "chevron.down")
-                                        .font(.caption2).frame(width: 10)
-                                    Label(name, systemImage: "folder.fill")
-                                }
-                                .foregroundStyle(.secondary).lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain).padding(.leading, CGFloat(depth) * 14)
-                            .selectionDisabled()
-                        case .file(let file, let name, _, let depth):
-                            let module = tree.submodules[file.path]
-                            Label(filter.isEmpty ? name : file.path,
-                                  systemImage: module != nil ? "shippingbox" : (tree.links.contains(file.path) ? "link" : "doc"))
-                                .lineLimit(1).truncationMode(.middle)
-                                .padding(.leading, filter.isEmpty ? CGFloat(depth) * 14 + 15 : 0)
-                                .help(module.map { file.path + " · " + $0 } ?? file.path)
-                                .selectionDisabled(module != nil)
-                                .tag(file.path)
-                        }
-                    }
-                    .listStyle(.sidebar)
-                    .onAppear { if let path { proxy.scrollTo(path, anchor: .center) } }
-                    .onChange(of: filter) { _, value in
-                        if value.isEmpty, let path { proxy.scrollTo(path, anchor: .center) }
-                    }
-                }
+                SnapshotTable(tree: tree, filter: filter, path: path, select: select)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -351,31 +306,240 @@ struct SnapshotSidebar: View {
         }
         .onChange(of: focusFilterToken, initial: true) { _, value in if value > 0 { focused = true } }
         .task(id: sha) {
-            guard tree == nil else { return }
+            guard tree?.sha != sha else { return }
+            tree = nil
+            failure = nil
             do {
                 let snapshot = try await repo.snapshot(sha)
-                let items = await CommitFileDisplayRow.snapshotRows(for: snapshot)
+                let items = await CommitFileDisplayRow.treeRows(for: snapshot.files)
                 guard !Task.isCancelled else { return }
-                rows = items
-                tree = snapshot
+                tree = SnapshotTree(sha: sha, snapshot: snapshot, rows: items)
             } catch {
                 if !Task.isCancelled { failure = error.localizedDescription }
             }
         }
     }
+}
 
-    private var selection: Binding<String?> {
-        Binding(get: { path }, set: { next in
-            if let next, next != path { select(next) }
-        })
+/// Keep a stable identity across preview and filter changes without comparing every file.
+final class SnapshotTree: Sendable {
+    let sha: String
+    let snapshot: CommitSnapshot
+    let rows: [CommitFileDisplayRow]
+
+    init(sha: String, snapshot: CommitSnapshot, rows: [CommitFileDisplayRow]) {
+        self.sha = sha
+        self.snapshot = snapshot
+        self.rows = rows
+    }
+
+    @concurrent func visibleRows(filter: String, collapsed: Set<String>) async -> [CommitFileDisplayRow] {
+        if filter.isEmpty {
+            return collapsed.isEmpty ? rows : CommitFileDisplayRow.visibleRows(rows, collapsing: collapsed)
+        }
+        var matches: [CommitFileDisplayRow] = []
+        for row in rows {
+            if Task.isCancelled { return [] }
+            if case .file(let file, _, _, _) = row, file.path.localizedCaseInsensitiveContains(filter) {
+                matches.append(row)
+            }
+        }
+        return matches
     }
 }
 
-private extension CommitFileDisplayRow {
-    var treePath: String {
-        switch self {
-        case .folder(_, let path, _): path
-        case .file(let file, _, _, _): file.path
+/// SwiftUI's sidebar List recursively diffs the entire snapshot on the main thread.
+/// The snapshot is already flattened. A fixed-height table only asks for visible cells.
+struct SnapshotTable: NSViewRepresentable {
+    let tree: SnapshotTree
+    let filter: String
+    let path: String?
+    let select: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        let table = NSTableView()
+        table.style = .inset
+        table.headerView = nil
+        table.backgroundColor = .clear
+        table.rowHeight = 24
+        table.intercellSpacing = .zero
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.setAccessibilityLabel("File Tree")
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("snapshot"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.dataSource = context.coordinator
+        table.delegate = context.coordinator
+        scroll.documentView = table
+        table.sizeLastColumnToFit()
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let table = scroll.documentView as? NSTableView else { return }
+        context.coordinator.apply(self, to: table)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+        private var parent: SnapshotTable?
+        private var rows: [CommitFileDisplayRow] = []
+        private var collapsed = Set<String>()
+        private var filtering = false
+        private var updating = false
+        private var pending: Task<Void, Never>?
+
+        deinit { pending?.cancel() }
+
+        func apply(_ value: SnapshotTable, to table: NSTableView) {
+            let previous = parent
+            parent = value
+            if previous?.tree !== value.tree {
+                collapsed.removeAll()
+                reload(table)
+            } else if previous?.filter != value.filter {
+                reload(table)
+            } else if previous?.path != value.path {
+                restoreSelection(table)
+            }
         }
+
+        private func reload(_ table: NSTableView) {
+            guard let parent else { return }
+            pending?.cancel()
+            if parent.filter.isEmpty && collapsed.isEmpty {
+                display(parent.tree.rows, in: table)
+                return
+            }
+            pending = Task { [weak self, weak table, collapsed] in
+                let visible = await parent.tree.visibleRows(filter: parent.filter, collapsed: collapsed)
+                guard !Task.isCancelled, let table else { return }
+                self?.display(visible, in: table)
+            }
+        }
+
+        private func display(_ visible: [CommitFileDisplayRow], in table: NSTableView) {
+            updating = true
+            rows = visible
+            filtering = parent?.filter.isEmpty == false
+            table.reloadData()
+            updating = false
+            restoreSelection(table)
+        }
+
+        private func restoreSelection(_ table: NSTableView) {
+            updating = true
+            defer { updating = false }
+            guard let path = parent?.path, let index = rows.firstIndex(where: {
+                if case .file(let file, _, _, _) = $0 { return file.path == path }
+                return false
+            }) else {
+                table.deselectAll(nil)
+                return
+            }
+            table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            table.scrollRowToVisible(index)
+        }
+
+        func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+            guard rows.indices.contains(row), case .file(let file, _, _, _) = rows[row] else { return false }
+            return parent?.tree.snapshot.submodules[file.path] == nil
+        }
+
+        func tableViewSelectionDidChange(_ notification: Notification) {
+            guard !updating, let table = notification.object as? NSTableView, let parent,
+                  rows.indices.contains(table.selectedRow),
+                  case .file(let file, _, _, _) = rows[table.selectedRow],
+                  parent.tree.snapshot.submodules[file.path] == nil, file.path != parent.path else { return }
+            parent.select(file.path)
+        }
+
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            guard rows.indices.contains(row), let snapshot = parent?.tree.snapshot else { return nil }
+            let cell = tableView.makeView(withIdentifier: SnapshotCell.reuseID, owner: nil) as? SnapshotCell ?? SnapshotCell()
+            switch rows[row] {
+            case .folder(let name, let path, let depth):
+                cell.configure(name, symbol: "folder.fill", depth: depth, help: path, collapsed: collapsed.contains(path))
+                cell.toggle = { [weak self, weak tableView] in
+                    guard let self, let tableView else { return }
+                    if !self.collapsed.insert(path).inserted { self.collapsed.remove(path) }
+                    self.reload(tableView)
+                }
+            case .file(let file, let name, _, let depth):
+                let module = snapshot.submodules[file.path]
+                let symbol = module != nil ? "shippingbox" : (snapshot.links.contains(file.path) ? "link" : "doc")
+                cell.configure(filtering ? file.path : name, symbol: symbol, depth: filtering ? 0 : depth,
+                               help: module.map { file.path + " · " + $0 } ?? file.path)
+            }
+            return cell
+        }
+    }
+}
+
+final class SnapshotCell: NSTableCellView {
+    static let reuseID = NSUserInterfaceItemIdentifier("SnapshotCell")
+    private let disclosure = NSButton()
+    private let icon = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private var indent: CGFloat = 0
+    var toggle: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        identifier = Self.reuseID
+        label.lineBreakMode = .byTruncatingMiddle
+        label.maximumNumberOfLines = 1
+        addSubview(icon)
+        addSubview(label)
+        textField = label
+        imageView = icon
+        disclosure.isBordered = false
+        disclosure.imagePosition = .imageLeft
+        disclosure.alignment = .left
+        disclosure.title = ""
+        disclosure.target = self
+        disclosure.action = #selector(toggleFolder)
+        addSubview(disclosure)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func toggleFolder() { toggle?() }
+
+    func configure(_ name: String, symbol: String, depth: Int, help: String, collapsed: Bool? = nil) {
+        toggle = nil
+        indent = CGFloat(depth) * 14
+        label.stringValue = name
+        label.textColor = collapsed == nil ? .labelColor : .secondaryLabelColor
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        icon.contentTintColor = collapsed == nil ? .secondaryLabelColor : .controlAccentColor
+        toolTip = help
+        disclosure.isHidden = collapsed == nil
+        if let collapsed {
+            disclosure.image = NSImage(systemSymbolName: collapsed ? "chevron.right" : "chevron.down", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 10, weight: .medium))
+            disclosure.setAccessibilityLabel((collapsed ? "Expand " : "Collapse ") + name)
+        }
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let x = min(indent, max(0, bounds.width - 90))
+        icon.frame = CGRect(x: x + 17, y: bounds.midY - 8, width: 16, height: 16)
+        label.frame = CGRect(x: x + 39, y: bounds.midY - 9, width: max(0, bounds.width - x - 43), height: 18)
+        disclosure.frame = CGRect(x: x, y: 0, width: max(0, bounds.width - x), height: bounds.height)
     }
 }

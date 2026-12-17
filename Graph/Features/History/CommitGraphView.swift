@@ -5,7 +5,6 @@ import AppKit
 
 enum GraphMetrics {
     static let rowHeight: CGFloat = 26
-    static let bottomPanelHeight: CGFloat = 266
     static let laneWidth: CGFloat = 14
     static let padding: CGFloat = 10
     static let maxVisibleLanes = 14
@@ -124,17 +123,8 @@ struct CommitGraphView: View {
     @State private var listTier = ListTier.wide
     @State private var headerTier = 0
 
-    @AppStorage(CommitInspectorStyle.storageKey) private var inspectorStyleRaw = CommitInspectorStyle.rightPanel.rawValue
-    @AppStorage(CommitFilesViewMode.storageKey) private var filesViewModeRaw = CommitFilesViewMode.tree.rawValue
-
     @FocusState private var searchFocused: Bool
 
-    private var inspectorStyle: CommitInspectorStyle {
-        CommitInspectorStyle(rawValue: inspectorStyleRaw) ?? .rightPanel
-    }
-    private var filesViewMode: CommitFilesViewMode {
-        CommitFilesViewMode(rawValue: filesViewModeRaw) ?? .tree
-    }
     private var internalSelection: String? {
         get { selectionMemo.id }
         nonmutating set { selectionMemo.id = newValue }
@@ -199,7 +189,6 @@ struct CommitGraphView: View {
             historyDidChange()
             handleSidebar(store.sidebarSelection)
         }
-        .onChange(of: inspectorStyle) { _, _ in store.commitPreview = nil }
         .onChange(of: store.historyVersion) { _, _ in historyDidChange() }
         .background {
             // Keep `selectedCommitID` and `sidebarSelection` observation out of `CommitGraphView.body` so
@@ -316,8 +305,6 @@ struct CommitGraphView: View {
             searchField(width: searchWidth)
 
             filterButton
-
-            InspectorStyleToggle(styleRaw: $inspectorStyleRaw)
         }
     }
 
@@ -647,8 +634,6 @@ struct CommitGraphView: View {
                 store: store,
                 projection: projection,
                 columns: cols,
-                inspectorStyle: inspectorStyle,
-                filesViewMode: filesViewMode,
                 scrollRequest: scrollRequest,
                 focusListToken: focusListToken,
                 actions: tableActions(commits: projection.commits)
@@ -750,26 +735,7 @@ struct CommitGraphView: View {
                 store.openCompare(baseRef: commit.id, baseLabel: commit.shortID, targetRef: "", targetLabel: "Working Copy")
             },
             onCopy: { copy($0) },
-            onCloseBottomPanel: {
-                store.showCommitInspector = false
-            },
-            onSelectParent: { sha in
-                if store.commits.contains(where: { $0.id == sha }) {
-                    reveal(sha)
-                } else {
-                    store.info("Parent \(sha.prefix(8)) is outside the loaded history")
-                }
-            },
             browser: CommitBrowser(store: store),
-            onToggleFilesViewMode: {
-                filesViewModeRaw = filesViewMode.toggled.rawValue
-            },
-            cachedCommitFiles: { sha in
-                store.cachedCommitFiles(for: sha)
-            },
-            loadCommitFiles: { sha in
-                try await store.loadCommitFiles(for: sha)
-            },
             dropContext: { store.graphDropContext },
             dropFacts: { item, target in await store.graphDropFacts(for: item, on: target) },
             onDropAction: { performDrop($0) }
@@ -895,10 +861,6 @@ struct CommitGraphView: View {
 
     private func select(_ id: String) {
         store.secondarySelectedCommitID = nil
-        if inspectorStyle == .bottomPanel && store.selectedCommitID == id && store.showCommitInspector {
-            store.showCommitInspector = false
-            return
-        }
         internalSelection = id
         store.selectedCommitID = id
         store.showCommitInspector = true
@@ -1228,8 +1190,6 @@ private struct CommitGraphListHost: View {
     @Bindable var store: RepositoryStore
     let projection: CommitGraphProjection
     let columns: ColumnLayout
-    let inspectorStyle: CommitInspectorStyle
-    let filesViewMode: CommitFilesViewMode
     let scrollRequest: ScrollRequest?
     let focusListToken: Int
     let actions: CommitGraphTableActions
@@ -1260,8 +1220,6 @@ private struct CommitGraphListHost: View {
                 columns: columns,
                 selectedCommitID: store.selectedCommitID,
                 secondarySelectedCommitID: store.secondarySelectedCommitID,
-                showsBottomPanel: inspectorStyle == .bottomPanel && store.showCommitInspector,
-                filesViewMode: filesViewMode,
                 headSHA: store.headSHA,
                 scrollRequest: scrollRequest,
                 focusListToken: focusListToken
@@ -1269,49 +1227,6 @@ private struct CommitGraphListHost: View {
             actions: actions,
             preview: store.commitPreview
         )
-    }
-}
-
-/// Compact Liquid Glass capsule toggle for choosing between Right Panel and Bottom Panel commit details.
-private struct InspectorStyleToggle: View {
-    @Binding var styleRaw: String
-    @State private var hovered: CommitInspectorStyle?
-
-    private var current: CommitInspectorStyle {
-        CommitInspectorStyle(rawValue: styleRaw) ?? .rightPanel
-    }
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(CommitInspectorStyle.allCases) { option in
-                let isSelected = current == option
-                let isHovered = hovered == option
-                Button {
-                    styleRaw = option.rawValue
-                } label: {
-                    Image(systemName: option.symbol)
-                        .appFont(.caption, isSelected ? .semibold : .regular)
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.75))
-                        .frame(width: 24, height: 20)
-                        .background(
-                            isSelected
-                                ? Color.primary.opacity(0.14)
-                                : (isHovered ? Color.primary.opacity(0.06) : .clear),
-                            in: Capsule()
-                        )
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovered = $0 ? option : (hovered == option ? nil : hovered) }
-                .pointingHandCursor()
-                .help("Commit Details: \(option.title)")
-                .accessibilityLabel("Commit Details: \(option.title)")
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        .glassCapsule()
-        .fixedSize()
     }
 }
 

@@ -125,12 +125,9 @@ final class HistoryArrowPerfTests: XCTestCase {
 
     /// `intervalMS` > 0 spaces the presses like a held key (30 ms = fastest setting, 90 ms = default) and reports main
     /// thread CPU time per press plus how many times the store was updated during the hold.
-    private func runArrows(inline: Bool, intervalMS: Double = 0) async throws {
+    private func runArrows(intervalMS: Double = 0) async throws {
         try requirePerfRun()
         let presses = Int(ProcessInfo.processInfo.environment["GRAPH_ARROW_PRESSES"] ?? "") ?? 400
-        UserDefaults.standard.set((inline ? CommitInspectorStyle.bottomPanel : CommitInspectorStyle.rightPanel).rawValue,
-                                  forKey: CommitInspectorStyle.storageKey)
-        defer { UserDefaults.standard.removeObject(forKey: CommitInspectorStyle.storageKey) }
 
         let r = try await manyCommitRepo(commits: 2400)
         try await r.g("tag", "v1.0.0", "HEAD~3")
@@ -162,7 +159,7 @@ final class HistoryArrowPerfTests: XCTestCase {
         store.showCommitInspector = true
         for _ in 0..<20 { await frame(w) }
 
-        let label = inline ? "bottomPanel" : "rightPanel"
+        let label = "rightPanel"
         // Net movement of the burst: `presses` alternate in blocks of 150 down / 150 up.
         let rows = store.history.rows
         let startIndex = rows.firstIndex { $0.id == store.selectedCommitID } ?? 0
@@ -277,9 +274,7 @@ final class HistoryArrowPerfTests: XCTestCase {
 
     }
 
-    func testArrowSkimRightPanel() async throws { try await runArrows(inline: false) }
-    func testArrowSkimRightPanelAt30ms() async throws { try await runArrows(inline: false, intervalMS: 30) }
-    func testArrowSkimRightPanelAt90ms() async throws { try await runArrows(inline: false, intervalMS: 90) }
-    func testArrowSkimInlineAt90ms() async throws { try await runArrows(inline: true, intervalMS: 90) }
-    func testArrowSkimInline() async throws { try await runArrows(inline: true) }
+    func testArrowSkimRightPanel() async throws { try await runArrows() }
+    func testArrowSkimRightPanelAt30ms() async throws { try await runArrows(intervalMS: 30) }
+    func testArrowSkimRightPanelAt90ms() async throws { try await runArrows(intervalMS: 90) }
 }

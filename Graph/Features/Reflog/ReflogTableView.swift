@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import CoreText
 
 struct ReflogListActions {
     var createBranch: (ReflogEntry) -> Void
@@ -525,7 +526,7 @@ final class ReflogCellView: NSTableCellView, NSViewToolTipOwner {
 
 // MARK: - Changed files
 
-/// The selected entry's changed files, on the recycled table and cell the commit graph's bottom panel uses.
+/// The selected entry’s changed files.
 struct ReflogFileList: NSViewRepresentable {
     let files: [CommitFile]
     let onOpen: (_ path: String) -> Void
@@ -540,7 +541,7 @@ struct ReflogFileList: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.contentView.drawsBackground = false
 
-        let table = InlineCommitFilesTableView()
+        let table = ReflogFilesTableView()
         table.style = .plain
         table.headerView = nil
         table.backgroundColor = .clear
@@ -550,7 +551,7 @@ struct ReflogFileList: NSViewRepresentable {
         table.focusRingType = .none
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.setAccessibilityLabel("Changed files")
-        let column = NSTableColumn(identifier: InlineCommitFileCellView.columnIdentifier)
+        let column = NSTableColumn(identifier: ReflogFileCellView.columnIdentifier)
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
 
@@ -573,11 +574,11 @@ struct ReflogFileList: NSViewRepresentable {
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         private var parent: ReflogFileList
         private var files: [CommitFile] = []
-        private weak var table: InlineCommitFilesTableView?
+        private weak var table: ReflogFilesTableView?
 
         init(_ parent: ReflogFileList) { self.parent = parent }
 
-        func attach(_ table: InlineCommitFilesTableView) {
+        func attach(_ table: ReflogFilesTableView) {
             self.table = table
             table.dataSource = self
             table.delegate = self
@@ -603,12 +604,11 @@ struct ReflogFileList: NSViewRepresentable {
         func numberOfRows(in tableView: NSTableView) -> Int { files.count }
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-            let cell = tableView.makeView(withIdentifier: InlineCommitFileCellView.reuseIdentifier, owner: nil)
-                as? InlineCommitFileCellView ?? InlineCommitFileCellView()
-            cell.identifier = InlineCommitFileCellView.reuseIdentifier
+            let cell = tableView.makeView(withIdentifier: ReflogFileCellView.reuseIdentifier, owner: nil)
+                as? ReflogFileCellView ?? ReflogFileCellView()
+            cell.identifier = ReflogFileCellView.reuseIdentifier
             let file = files[row]
-            cell.configure(.file(file, name: file.path, directory: "", depth: 0), showDirectory: false,
-                           isHovered: table?.hoveredRowIndex == row)
+            cell.configure(file, isHovered: table?.hoveredRowIndex == row)
             cell.setAccessibilityElement(true)
             cell.setAccessibilityRole(.cell)
             cell.setAccessibilityLabel("\(file.path), \(file.status.label)")
@@ -616,5 +616,226 @@ struct ReflogFileList: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+    }
+}
+
+// MARK: - Reflog file table and cells
+
+final class ReflogFilesTableView: NSTableView, NSViewToolTipOwner {
+    var onClickRow: ((Int) -> Void)?
+    var onToolTipRow: ((Int) -> String)?
+
+    private(set) var hoveredRowIndex: Int = -1
+    private var hoverArea: NSTrackingArea?
+    private var registeredToolTipBounds: CGRect = .zero
+
+    override var isOpaque: Bool { false }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverArea = area
+
+        if registeredToolTipBounds != bounds {
+            removeAllToolTips()
+            registeredToolTipBounds = bounds
+            if !bounds.isEmpty {
+                addToolTip(bounds, owner: self, userData: nil)
+            }
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        setHoveredRow(row(at: pt))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setHoveredRow(-1)
+    }
+
+    // Route clicks on the drawn cells and the whitespace to the same row handler,
+    // including the click that brings the repository window back to the front.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit is ReflogFileCellView ? self : hit
+    }
+
+    private var pressedRow = -1
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            pressedRow = -1
+            if let menu = menu(for: event) {
+                NSMenu.popUpContextMenu(menu, with: event, for: self)
+            }
+            return
+        }
+        pressedRow = row(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { pressedRow = -1 }
+        let point = convert(event.locationInWindow, from: nil)
+        guard pressedRow >= 0, visibleRect.contains(point), row(at: point) == pressedRow else { return }
+        onClickRow?(pressedRow)
+    }
+
+    private func setHoveredRow(_ next: Int) {
+        guard next != hoveredRowIndex else { return }
+        let old = hoveredRowIndex
+        hoveredRowIndex = next
+        updateHoverCell(at: old)
+        updateHoverCell(at: next)
+    }
+
+    private func updateHoverCell(at row: Int) {
+        guard row >= 0, row < numberOfRows else { return }
+        guard let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? ReflogFileCellView else { return }
+        cell.setHovered(row == hoveredRowIndex)
+    }
+
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        let r = row(at: point)
+        guard r >= 0 else { return "" }
+        return onToolTipRow?(r) ?? ""
+    }
+}
+
+@MainActor
+final class ReflogFileCellView: NSView {
+    static let columnIdentifier = NSUserInterfaceItemIdentifier("ReflogFileColumn")
+    static let reuseIdentifier = NSUserInterfaceItemIdentifier("ReflogFileCell")
+
+    private static let fileNameFont = NSFont.systemFont(ofSize: AppFont.row.size, weight: .medium)
+    private static let statFont = NSFont.monospacedSystemFont(ofSize: AppFont.caption.size, weight: .medium)
+
+    private var file: CommitFile?
+    private var isHovered = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        if changed { needsDisplay = true }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    func configure(_ file: CommitFile, isHovered: Bool) {
+        guard self.file != file || self.isHovered != isHovered else { return }
+        self.file = file
+        self.isHovered = isHovered
+        needsDisplay = true
+    }
+
+    func setHovered(_ hovered: Bool) {
+        guard isHovered != hovered else { return }
+        isHovered = hovered
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let file, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let h = bounds.height
+        let w = bounds.width
+
+        if isHovered {
+            let bgRect = CGRect(x: 4, y: 1, width: max(0, w - 8), height: max(0, h - 2))
+            let path = CGPath(roundedRect: bgRect, cornerWidth: Radius.chip, cornerHeight: Radius.chip, transform: nil)
+            ctx.saveGState()
+            let color = NSColor.labelColor.withAlphaComponent(0.07)
+            ctx.setFillColor(color.cgColor)
+            ctx.addPath(path)
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+        let indentX: CGFloat = 10
+        // Status badge: the shared solid FileStatusBadge, as in the inspector and Changes list.
+        let badgeSize = FileStatusBadge.side
+        FileStatusBadge.draw(file.status, at: CGPoint(x: indentX, y: floor((h - badgeSize) * 0.5)), in: ctx)
+        // Right-aligned +/- stats
+        var rightEdge = w - 10
+        if file.deletions > 0 {
+            let delStr = "−\(file.deletions)"
+            let delW = measureWidth(delStr, font: Self.statFont)
+            rightEdge -= delW
+            drawLine(delStr, font: Self.statFont, color: Palette.deletionNS, x: rightEdge, width: delW + 1, rowHeight: h, in: ctx)
+            rightEdge -= 5
+        }
+        if file.additions > 0 {
+            let addStr = "+\(file.additions)"
+            let addW = measureWidth(addStr, font: Self.statFont)
+            rightEdge -= addW
+            drawLine(addStr, font: Self.statFont, color: Palette.additionNS, x: rightEdge, width: addW + 1, rowHeight: h, in: ctx)
+            rightEdge -= 8
+        }
+        let nameX = indentX + badgeSize + 8
+        let availW = max(0, rightEdge - nameX)
+        if availW > 2 {
+            drawLine(file.path, font: Self.fileNameFont, color: .labelColor, x: nameX, width: availW, rowHeight: h, truncation: .middle, in: ctx)
+        }
+    }
+
+    private func measureWidth(_ string: String, font: NSFont) -> CGFloat {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: [.font: font]))
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    private func drawLine(
+        _ string: String,
+        font: NSFont,
+        color: NSColor,
+        x: CGFloat,
+        width: CGFloat,
+        rowHeight: CGFloat,
+        truncation: CTLineTruncationType = .end,
+        in ctx: CGContext
+    ) {
+        guard width > 0, !string.isEmpty else { return }
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        let full = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attrs))
+        let lineW = CTLineGetTypographicBounds(full, nil, nil, nil)
+        let line: CTLine
+        if lineW > width {
+            let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attrs))
+            line = CTLineCreateTruncatedLine(full, Double(width), truncation, ellipsis) ?? full
+        } else {
+            line = full
+        }
+        let baselineY = floor(rowHeight * 0.5 + (font.ascender + font.descender) * 0.5)
+        ctx.saveGState()
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        ctx.textPosition = CGPoint(x: x, y: baselineY)
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
     }
 }

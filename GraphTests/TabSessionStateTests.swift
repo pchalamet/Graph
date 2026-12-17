@@ -291,20 +291,8 @@ final class TabSessionStateTests: XCTestCase {
         XCTAssertEqual(tab.behindCount, 1)
     }
 
-    /// Reproduces the `NSRangeException` crash in `CommitGraphTableView` when rapidly switching between
-    /// repositories with different commit counts (or an unloaded tab) while the bottom panel shows a commit at a row
-    /// index exceeding the previous table's `numberOfRows`.
-    func testRapidTabSwitchingWithBottomPanelNeverCrashes() async throws {
-        let previousInspectorStyle = UserDefaults.standard.string(forKey: CommitInspectorStyle.storageKey)
-        UserDefaults.standard.set(CommitInspectorStyle.bottomPanel.rawValue, forKey: CommitInspectorStyle.storageKey)
-        defer {
-            if let previousInspectorStyle {
-                UserDefaults.standard.set(previousInspectorStyle, forKey: CommitInspectorStyle.storageKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: CommitInspectorStyle.storageKey)
-            }
-        }
-
+    /// The selected row can exceed the previous table’s row count after a tab switch.
+    func testRapidTabSwitchingWithSelectedCommitNeverCrashes() async throws {
         let smallRepo = try await TempRepo(initialFiles: ["a.txt": "1\n"])
         try smallRepo.write("a.txt", "2\n"); try await smallRepo.commitAll("c2")
 

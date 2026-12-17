@@ -34,7 +34,7 @@ final class ReflogViewTests: XCTestCase {
     }
 
     private func entryTable(_ hv: NSView) -> ReflogNSTableView? { descendants(ReflogNSTableView.self, in: hv).first }
-    private func fileTable(_ hv: NSView) -> InlineCommitFilesTableView? { descendants(InlineCommitFilesTableView.self, in: hv).first }
+    private func fileTable(_ hv: NSView) -> ReflogFilesTableView? { descendants(ReflogFilesTableView.self, in: hv).first }
 
     private func shownEntry(_ table: NSTableView, row: Int) -> ReflogEntry? {
         (table.view(atColumn: 0, row: row, makeIfNecessary: true) as? ReflogCellView)?.entry
@@ -63,7 +63,7 @@ final class ReflogViewTests: XCTestCase {
         files.scrollRowToVisible(599)
         try await settle(hv)
         XCTAssertLessThan(descendants(ReflogCellView.self, in: entries).count, 60)
-        XCTAssertLessThan(descendants(InlineCommitFileCellView.self, in: files).count, 60)
+        XCTAssertLessThan(descendants(ReflogFileCellView.self, in: files).count, 60)
     }
 
     func testSelectionStaysOnItsEntryWhenGitRecordsANewOne() async throws {

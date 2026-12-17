@@ -8,6 +8,7 @@ struct CommitDetailView: View {
     let commit: Commit
     var accent: Color = Palette.accent
 
+    @AppStorage(CommitFilesViewMode.storageKey) private var filesMode = CommitFilesViewMode.tree
     @State private var files: [CommitFile] = []
     @State private var loadingFiles = false
     @State private var filesError: String?
@@ -160,7 +161,7 @@ struct CommitDetailView: View {
             HStack(spacing: 8) {
                 Text(files.isEmpty && loadingFiles ? "Changed Files" : "Changed Files (\(files.count))")
                     .appFont(.detail, .semibold).foregroundStyle(.secondary)
-                Spacer()
+                Spacer(minLength: 0)
                 if !files.isEmpty {
                     HStack(spacing: 6) {
                         Text("+\(totalAdditions)").foregroundStyle(Palette.addition)
@@ -168,13 +169,22 @@ struct CommitDetailView: View {
                     }
                     .appFont(.detail, .medium, design: .monospaced)
                 }
+                Button {
+                    filesMode = filesMode == .tree ? .list : .tree
+                } label: {
+                    Label(filesMode.toggleTitle, systemImage: filesMode.symbol)
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("commit-files-mode")
+                .help(filesMode.toggleTitle)
                 Button(action: toggleTree) {
-                    Label("Show File Tree", systemImage: "folder")
+                    Label("Show All Files at Commit", systemImage: "folder")
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("commit-file-tree")
-                .help("Show File Tree")
+                .help("Show All Files at Commit")
             }
             .padding(.horizontal, 2)
 
@@ -185,15 +195,18 @@ struct CommitDetailView: View {
                 Label(filesError, systemImage: "exclamationmark.triangle").appFont(.control).foregroundStyle(.secondary)
             } else if files.isEmpty {
                 Text("No file changes").appFont(.control).foregroundStyle(.secondary).padding(8)
+            } else if filesMode == .tree {
+                ChangedFilesTree(files: files) { file in fileRow(file, showDirectory: false) }
+                    .id(commit.id)
             } else {
                 LazyVStack(spacing: 1) {
-                    ForEach(files) { file in fileRow(file) }
+                    ForEach(files) { file in fileRow(file, showDirectory: true) }
                 }
             }
         }
     }
 
-    private func fileRow(_ file: CommitFile) -> some View {
+    private func fileRow(_ file: CommitFile, showDirectory: Bool) -> some View {
         let name = (file.path as NSString).lastPathComponent
         let dir = (file.path as NSString).deletingLastPathComponent
         let selected = store.commitPreview?.source.path == file.path
@@ -205,7 +218,7 @@ struct CommitDetailView: View {
                 FileStatusBadge(status: file.status)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(name).appFont(.row, .medium).lineLimit(1).truncationMode(.middle)
-                    if !dir.isEmpty {
+                    if showDirectory && !dir.isEmpty {
                         Text(dir).appFont(.label).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                     }
                 }
@@ -398,5 +411,52 @@ struct FlowLayout: Layout {
 
         search(start: 0, remainingLines: lineCount, maxItems: sizes.count, curMax: 0, curMin: .infinity)
         return bestRows
+    }
+}
+
+private struct ChangedFilesTree<Row: View>: View {
+    let files: [CommitFile]
+    let fileRow: (CommitFile) -> Row
+    @State private var rows: [CommitFileDisplayRow] = []
+    @State private var collapsed = Set<String>()
+
+    private var visibleRows: [CommitFileDisplayRow] {
+        collapsed.isEmpty ? rows : CommitFileDisplayRow.visibleRows(rows, collapsing: collapsed)
+    }
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 1) {
+            ForEach(visibleRows, id: \.rowID) { row in
+                switch row {
+                case .folder(let name, let path, let depth):
+                    Button {
+                        if !collapsed.insert(path).inserted { collapsed.remove(path) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: collapsed.contains(path) ? "chevron.right" : "chevron.down")
+                                .font(.caption2).frame(width: 10)
+                            Label(name, systemImage: "folder.fill")
+                                .appFont(.control, .medium).lineLimit(1).truncationMode(.middle)
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, CGFloat(depth) * 14 + 4)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(path)
+                    .accessibilityIdentifier("commit-folder:\(path)")
+                    .accessibilityValue(collapsed.contains(path) ? "Collapsed" : "Expanded")
+                case .file(let file, _, _, let depth):
+                    fileRow(file).padding(.leading, CGFloat(depth) * 14)
+                }
+            }
+        }
+        .task(id: files) {
+            let result = await CommitFileDisplayRow.treeRows(for: files)
+            guard !Task.isCancelled else { return }
+            rows = result
+        }
     }
 }
