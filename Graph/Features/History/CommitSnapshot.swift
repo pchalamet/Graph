@@ -21,6 +21,27 @@ struct CommitBrowser {
             : DiffWindowRequest(repoPath: repo.url.path, source: .commit(sha: sha, path: path),
                                 showBlame: showBlame, showCommitFiles: true)
     }
+
+    struct FileAction {
+        let title: String
+        var startsGroup = false
+        let perform: @MainActor () -> Void
+    }
+
+    /// The SwiftUI inspector and AppKit bottom panel share the same actions and ordering.
+    func fileActions(at sha: String, for file: CommitFile) -> [FileAction] {
+        let path = file.path
+        var actions = [FileAction(title: "Open Diff") { preview(sha, path, showFile: false) }]
+        if file.status != .deleted {
+            actions.append(FileAction(title: "View File at Commit") { preview(sha, path, showFile: true) })
+        }
+        actions.append(FileAction(title: "Show Blame") { preview(sha, path, showFile: false, showBlame: true) })
+        actions.append(FileAction(title: "Copy File Path", startsGroup: true) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(path, forType: .string)
+        })
+        return actions
+    }
 }
 
 extension DiffDocument {

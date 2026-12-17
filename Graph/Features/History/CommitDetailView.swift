@@ -227,21 +227,9 @@ struct CommitDetailView: View {
         .onHover { hoveredFile = $0 ? file.id : (hoveredFile == file.id ? nil : hoveredFile) }
         .help(file.oldPath.map { "\($0) → \(file.path)" } ?? file.path)
         .contextMenu {
-            Button("Open Diff") {
-                browser.preview(commit.id, file.path, showFile: false)
-            }
-            if file.status != .deleted {
-                Button("View File at Commit") {
-                    browser.preview(commit.id, file.path, showFile: true)
-                }
-            }
-            Button("Show Blame") {
-                browser.preview(commit.id, file.path, showFile: false, showBlame: true)
-            }
-            Divider()
-            Button("Copy File Path") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(file.path, forType: .string)
+            ForEach(browser.fileActions(at: commit.id, for: file), id: \.title) { action in
+                if action.startsGroup { Divider() }
+                Button(action.title, action: action.perform)
             }
         }
     }

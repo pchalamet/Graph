@@ -175,6 +175,12 @@ final class BottomCommitDetailView: NSView {
         filesTableView.onClickRow = { [weak self] row in
             self?.handleFileRowClick(row)
         }
+        filesTableView.actionsForRow = { [weak self] row in
+            guard let self, let sha = self.currentCommitID, let browser = self.callbacks?.browser,
+                  self.displayRows.indices.contains(row), case .file(let file, _, _, _) = self.displayRows[row],
+                  !self.showingSnapshot || self.snapshot?.submodules[file.path] == nil else { return [] }
+            return browser.fileActions(at: sha, for: file)
+        }
         filesTableView.onToolTipRow = { [weak self] row in
             self?.toolTipForFileRow(row) ?? ""
         }
@@ -1055,6 +1061,7 @@ private final class InlineParentCapsuleButton: NSButton {
 final class InlineCommitFilesTableView: NSTableView, NSViewToolTipOwner {
     var onClickRow: ((Int) -> Void)?
     var onToolTipRow: ((Int) -> String)?
+    var actionsForRow: ((Int) -> [CommitBrowser.FileAction])?
 
     private(set) var hoveredRowIndex: Int = -1
     private var hoverArea: NSTrackingArea?
@@ -1101,15 +1108,38 @@ final class InlineCommitFilesTableView: NSTableView, NSViewToolTipOwner {
         return hit is InlineCommitFileCellView || hit is InlineFileTableRowView ? self : hit
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let index = row(at: convert(event.locationInWindow, from: nil))
+        guard index >= 0, let actions = actionsForRow?(index), !actions.isEmpty else { return nil }
+        let menu = NSMenu()
+        for action in actions {
+            if action.startsGroup { menu.addItem(.separator()) }
+            let item = menu.addItem(withTitle: action.title, action: #selector(performFileAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = action
+        }
+        return menu
+    }
+
+    @objc private func performFileAction(_ sender: NSMenuItem) {
+        (sender.representedObject as? CommitBrowser.FileAction)?.perform()
+    }
+
     private var pressedRow = -1
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            pressedRow = -1
+            if let menu = menu(for: event) {
+                NSMenu.popUpContextMenu(menu, with: event, for: self)
+            }
+            return
+        }
         pressedRow = row(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseUp(with event: NSEvent) {
         defer { pressedRow = -1 }
-        // Finish the workspace click before presenting another key window.
         let point = convert(event.locationInWindow, from: nil)
         guard pressedRow >= 0, visibleRect.contains(point), row(at: point) == pressedRow else { return }
         onClickRow?(pressedRow)

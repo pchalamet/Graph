@@ -536,6 +536,53 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         XCTAssertEqual(isSelected(13), false)
     }
 
+    private func fileMenu(_ table: InlineCommitFilesTableView, row: Int) throws -> NSMenu? {
+        let window = try XCTUnwrap(table.window)
+        let rect = table.rect(ofRow: row)
+        let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                                                     timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                     eventNumber: 0, clickCount: 1, pressure: 1))
+        return table.menu(for: event)
+    }
+
+    func testBottomPanelFileMenuTargetsClickedFileWithoutOpeningAWindow() throws {
+        let panel = BottomCommitDetailView(frame: NSRect(x: 0, y: 0, width: 900, height: 300))
+        let window = NSWindow(contentRect: panel.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = panel
+        defer { window.close() }
+        let store = RepositoryStore(repo: GitRepository(url: FileManager.default.temporaryDirectory))
+        let row = makeLinearHistory(count: 1).rows[0]
+        let files = [
+            CommitFile(path: "a.txt", oldPath: nil, status: .deleted, additions: 0, deletions: 1),
+            CommitFile(path: "b.txt", oldPath: nil, status: .modified, additions: 1, deletions: 1)
+        ]
+        panel.configure(row: row, columns: ColumnLayout(showGraph: true, graphWidth: 70, showDate: true, showAuthor: true),
+                        filesState: .loaded(files), filesViewMode: .list,
+                        callbacks: CommitPanelCallbacks(onClose: {}, onCopySHA: { _ in }, onSelectParent: { _ in },
+                                                       browser: CommitBrowser(store: store), onToggleFilesViewMode: {}))
+        window.orderBack(nil)
+        panel.layoutSubtreeIfNeeded()
+        let table = try XCTUnwrap(findView(ofType: InlineCommitFilesTableView.self, in: panel))
+        let deleted = try XCTUnwrap(fileMenu(table, row: 0))
+        XCTAssertNil(deleted.item(withTitle: "View File at Commit"))
+        table.onClickRow?(0)
+        let menu = try XCTUnwrap(fileMenu(table, row: 1))
+        XCTAssertEqual(store.commitPreview?.source.path, "a.txt")
+        XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
+                       ["Open Diff", "View File at Commit", "Show Blame", "Copy File Path"])
+        XCTAssertTrue(menu.items[3].isSeparatorItem)
+        menu.performActionForItem(at: 0)
+        XCTAssertEqual(store.commitPreview?.source, .commit(sha: row.id, path: "b.txt"))
+        menu.performActionForItem(at: 1)
+        XCTAssertEqual(store.commitPreview, .file(repoPath: store.repo.url.path, sha: row.id, path: "b.txt"))
+        menu.performActionForItem(at: 2)
+        XCTAssertEqual(store.commitPreview?.showBlame, true)
+        XCTAssertEqual(store.commitPreview?.showsFile, false)
+        XCTAssertNil(store.diffRequest)
+    }
+
     func testBottomPanelSwitchesBetweenChangesAndSnapshot() async throws {
         var files = ["src/nested/file.txt": "before", "README.md": "unchanged"]
         for i in 0..<100 { files["src/nested/other-\(i).txt"] = "unchanged" }
@@ -579,7 +626,9 @@ final class CommitGraphVirtualizationTests: XCTestCase {
         }
         XCTAssertFalse(table.isHiddenOrHasHiddenAncestor)
         XCTAssertEqual(table.numberOfRows, treeCount, "The same table should include the unchanged README")
-        table.onClickRow?(1)
+        XCTAssertNil(try fileMenu(table, row: 0))
+        let menu = try XCTUnwrap(fileMenu(table, row: 1))
+        menu.performActionForItem(at: 1)
         let store = try XCTUnwrap(callbacks.browser?.store)
         XCTAssertEqual(store.commitPreview, .file(repoPath: temp.repo.url.path, sha: commit.id, path: "src/nested/file.txt"))
         XCTAssertNil(store.diffRequest)
