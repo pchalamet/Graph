@@ -290,3 +290,96 @@ final class ChangesPerfTests: XCTestCase {
     func testExpandedDiffUnified() async throws { try await runExpandedDiff(label: "unified", lines: 15_000, changes: 150, mode: .unified, wrap: false) }
     func testExpandedDiffWrapped() async throws { try await runExpandedDiff(label: "wrap", lines: 4_000, changes: 80, mode: .sideBySide, wrap: true) }
 }
+
+extension ChangesPerfTests {
+    private var viewerPaths: [String] {
+        ["docs/DESIGN_SYSTEM.md", "Graph/App/RepositoryCommands.swift",
+         "docs/ARCHITECTURE.md", "Graph/Features/History/CommitGraphTableView.swift"]
+    }
+
+    private func viewerFiles() throws -> [String: String] {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        var files: [String: String] = [:]
+        for path in viewerPaths {
+            files[path] = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        }
+        return files
+    }
+
+    /// Time to the first display pass with the requested text. Report the first visit
+    /// separately from the next three, which may reuse parsed or rendered content.
+    private func measureViewer(_ hv: NSView, label: String, changed: Bool, open: (String) -> Void) async throws {
+        var timings: [String: [Double]] = [:]
+        for _ in 0..<4 {
+            for path in viewerPaths {
+                let marker = (changed ? "// changed " : "// ") + path
+                let start = CFAbsoluteTimeGetCurrent()
+                open(path)
+                while true {
+                    await settle(hv, passes: 1)
+                    if let table = descendants(DiffNSTableView.self, in: hv).first,
+                       table.coordinator?.snapshot.layout.rows.first?.right?.text == marker {
+                        break
+                    }
+                    if ms(start) > 4000 { return XCTFail("No preview for \(path)") }
+                    try await Task.sleep(for: .milliseconds(1))
+                }
+                timings[path, default: []].append(ms(start))
+                if changed { try await Task.sleep(for: .milliseconds(100)) }
+            }
+        }
+        for path in viewerPaths {
+            let samples = try XCTUnwrap(timings[path])
+            print("VIEWER \(label) \(path) first \(Int(samples[0])) ms revisits \(stat(Array(samples.dropFirst())))")
+        }
+    }
+
+    func testChangedFilesLatency() async throws {
+        try requirePerfRun()
+        let files = try viewerFiles()
+        let temp = try await TempRepo(initialFiles: files)
+        for (path, text) in files { try temp.write(path, "// changed \(path)\n" + text) }
+        for i in 0..<1000 { try temp.write("extra/file\(i).txt", "added\n") }
+        try await temp.commitAll("edit files")
+        let store = RepositoryStore(repo: temp.repo)
+        await store.reload()
+        let sha = try XCTUnwrap(store.headSHA)
+        store.selectedCommitID = sha
+        store.showCommitInspector = true
+        _ = try await store.loadCommitFiles(for: sha)
+        let commit = try XCTUnwrap(store.selectedCommit)
+        let (window, hv) = host(HStack {
+            CommitGraphView(store: store)
+            CommitDetailView(store: store, commit: commit).frame(width: 350)
+        })
+        defer { window.close() }
+        await settle(hv)
+        let browser = CommitBrowser(store: store)
+        try await measureViewer(hv, label: "changed", changed: true) { path in
+            browser.preview(sha, path, showFile: false)
+        }
+    }
+
+    func testFileViewerLatency() async throws {
+        try requirePerfRun()
+        var files = ["start.txt": "ready"]
+        for (path, text) in try viewerFiles() { files[path] = "// \(path)\n" + text }
+        let temp = try await TempRepo(initialFiles: files)
+        let sha = try await temp.g("rev-parse", "HEAD").trimmingCharacters(in: .whitespacesAndNewlines)
+        let suite = "GraphTests.viewer.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for highlight in [true, false] {
+            defaults.set(highlight, forKey: SyntaxSettings.enabledKey)
+            func view(_ path: String) -> some View {
+                SnapshotView(repo: temp.repo, sha: sha, path: path).defaultAppStorage(defaults)
+            }
+            let (window, hv) = host(view("start.txt"))
+            defer { window.close() }
+            await settle(hv)
+            try await measureViewer(hv, label: "highlight=\(highlight)", changed: false) { path in
+                hv.rootView = view(path)
+            }
+        }
+    }
+}

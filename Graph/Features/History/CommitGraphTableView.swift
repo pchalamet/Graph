@@ -274,18 +274,19 @@ final class CommitHistoryContainer: NSView {
 
     // Keep the table mounted so returning from a preview preserves selection and scroll position.
     func showPreview(_ request: DiffWindowRequest?, browser: CommitBrowser?) {
-        guard let request, let browser else {
+        guard request != nil, let browser else {
             guard let previewHost else { return }
             previewHost.removeFromSuperview()
             self.previewHost = nil
             scrollView.isHidden = false
             return
         }
-        let pane = CommitPreviewPane(store: browser.store, request: request)
+        // The pane observes file switches directly. Replacing the hosting root on
+        // every click would defer the update to another layout pass.
+        if previewHost?.rootView.store === browser.store { return }
+        let pane = CommitPreviewPane(store: browser.store)
         if let previewHost {
-            if previewHost.rootView.request != request || previewHost.rootView.store !== browser.store {
-                previewHost.rootView = pane
-            }
+            previewHost.rootView = pane
             return
         }
         let host = NSHostingView(rootView: pane)

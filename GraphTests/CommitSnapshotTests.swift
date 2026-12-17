@@ -3,6 +3,66 @@ import XCTest
 
 final class CommitSnapshotTests: XCTestCase {
     @MainActor
+    func testCommitPreviewReusesDiffAndPreservesRename() async throws {
+        let temp = try await TempRepo(initialFiles: ["first": "a\nb\nc\n", "second": "before"])
+        try await temp.g("mv", "first", "renamed")
+        try temp.write("renamed", "a\nb\nc\nd\n")
+        try temp.write("second", "after")
+        try await temp.commitAll("rename and edit")
+        let comparison = await DiffLoader.CommitComparison.load("HEAD", repo: temp.repo)
+        let first = DiffSource.commit(sha: comparison.sha, path: "renamed")
+        let model = DiffViewModel(repo: temp.repo, source: first, comparison: comparison)
+        func waitForDiff() async throws {
+            for _ in 0..<300 where model.isLoading { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertFalse(model.isLoading)
+        }
+        model.start()
+        try await waitForDiff()
+        let id = try XCTUnwrap(model.document?.id)
+        XCTAssertEqual(model.sideA.path, "first")
+        model.setSource(.commit(sha: comparison.sha, path: "second"))
+        try await waitForDiff()
+        XCTAssertNotEqual(model.document?.id, id)
+        model.setSource(first)
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(model.document?.id, id)
+        XCTAssertEqual(model.sideA.path, "first")
+        XCTAssertEqual(model.sideB.path, "renamed")
+        model.ignoreWhitespace.toggle()
+        try await waitForDiff()
+        XCTAssertNotEqual(model.document?.id, id)
+    }
+
+    @MainActor
+    func testFilePreviewPublishesPlainTextOnceAndIgnoresStaleColors() async throws {
+        let data = Data("\tlet n = 123 // \(UUID())\n".utf8)
+        var early: DiffDocument?
+        let result = try await DiffDocument.filePreview(data, path: "a.swift", tabWidth: 4, highlight: true) {
+            early = $0
+        }
+        let plain = try XCTUnwrap(early)
+        let colored = try XCTUnwrap(result)
+        XCTAssertNil(plain.unified.rows.first?.right?.syntax)
+        XCTAssertFalse(colored.unified.rows.first?.right?.syntax?.isEmpty ?? true)
+        XCTAssertEqual(plain.unified.rows.first?.right?.text, colored.unified.rows.first?.right?.text)
+        let cached = try await DiffDocument.filePreview(data, path: "a.swift", tabWidth: 2, highlight: true) { _ in
+            XCTFail("Already highlighted files should display in one pass")
+        }
+        XCTAssertEqual(cached?.unified.rows.first?.right?.syntax?.first?.start, 2)
+        let temp = try await TempRepo()
+        let model = DiffViewModel(repo: temp.repo, source: .commit(sha: "abc", path: "a.swift"))
+        model.displayFile(plain, sha: "abc", path: "a.swift")
+        model.horizontalOffset = 18
+        model.applyFileSyntax(colored, replacing: plain.id)
+        XCTAssertEqual(model.document?.id, colored.id)
+        XCTAssertEqual(model.horizontalOffset, 18)
+        let next = try XCTUnwrap(cached)
+        model.displayFile(next, sha: "abc", path: "b.swift")
+        model.applyFileSyntax(colored, replacing: plain.id)
+        XCTAssertEqual(model.document?.id, next.id)
+    }
+
+    @MainActor
     func testFilePreviewBlamesSelectedRevisionAcrossFiles() async throws {
         let t = try await TempRepo(initialFiles: ["a.swift": "let a = 1\n", "sub/b.txt": "one\ntwo\n"])
         let sha = try await t.g("rev-parse", "HEAD").trimmingCharacters(in: .whitespacesAndNewlines)

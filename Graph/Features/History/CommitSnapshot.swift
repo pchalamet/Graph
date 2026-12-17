@@ -17,10 +17,29 @@ struct CommitBrowser {
     var repo: GitRepository { store.repo }
 
     func preview(_ sha: String, _ path: String, showFile: Bool, showBlame: Bool = false) {
-        store.commitPreview = showFile
-            ? .file(repoPath: repo.url.path, sha: sha, path: path)
-            : DiffWindowRequest(repoPath: repo.url.path, source: .commit(sha: sha, path: path),
-                                showBlame: showBlame, showCommitFiles: true)
+        if showFile {
+            store.commitPreview = .file(repoPath: repo.url.path, sha: sha, path: path)
+            return
+        }
+
+        let source = DiffSource.commit(sha: sha, path: path)
+        if let model = store.commitDiff {
+            model.setSource(source)
+            if model.showBlame != showBlame { model.showBlame = showBlame }
+        } else {
+            let model = DiffViewModel(repo: repo, source: source, comparison: comparison(for: sha), showBlame: showBlame)
+            store.commitDiff = model
+            model.start()
+        }
+        store.commitPreview = DiffWindowRequest(repoPath: repo.url.path, source: source,
+                                                showBlame: showBlame, showCommitFiles: true)
+    }
+
+    private func comparison(for sha: String) -> DiffLoader.CommitComparison? {
+        guard let commit = store.selectedCommit, commit.id == sha,
+              let files = store.cachedCommitFiles(for: sha) else { return nil }
+        return .init(sha: sha, parent: commit.parents.first.map(DiffRevision.commit) ?? .empty,
+                     files: files, failure: nil)
     }
 
     struct FileAction {
@@ -46,18 +65,36 @@ struct CommitBrowser {
 
 extension DiffDocument {
     /// A single numbered column, with no change markers or folded lines.
-    @concurrent static func filePreview(_ data: Data, path: String, tabWidth: Int, highlight: Bool) async throws -> DiffDocument? {
+    @concurrent static func filePreview(
+        _ data: Data, path: String, tabWidth: Int, highlight: Bool,
+        preview: (@MainActor (DiffDocument) -> Void)? = nil
+    ) async throws -> DiffDocument? {
         guard !BinaryAssetKind.isBinaryData(data), let text = String(data: data, encoding: .utf8) else { return nil }
         let lines = splitLines(text, tabWidth: tabWidth)
         try Task.checkCancellation()
-        var syntax: [[SyntaxSpan]]?
-        if highlight, lines.count <= DiffLoader.largeFileLineLimit,
-           let language = SyntaxLanguage.detect(path: path, firstLine: lines.first) {
-            let source = SyntaxSource.lines(text)
-            let spans = TreeSitterHighlighter.shared.highlight(lines: source, language: language)
-            syntax = SyntaxSource.displaySpans(spans, lines: source, tabWidth: tabWidth)
+        guard highlight, lines.count <= SyntaxLimits.maxLines, text.utf16.count <= SyntaxLimits.maxUTF16,
+              let language = SyntaxLanguage.detect(path: path, firstLine: lines.first) else {
+            return fileDocument(lines, syntax: nil)
         }
-        try Task.checkCancellation()
+        let source = text.utf8.contains(9) ? SyntaxSource.lines(text) : lines
+        let key = SyntaxCache.key(lines: source, language: language)
+        let spans: [[SyntaxSpan]]?
+        if let cached = SyntaxCache.shared.entry(for: key) {
+            spans = cached.spans
+        } else {
+            // Let the user read and scroll while Tree-sitter works, as in the diff viewer.
+            let plain = preview == nil ? nil : fileDocument(lines, syntax: nil)
+            if let plain, let preview { await preview(plain) }
+            try Task.checkCancellation()
+            spans = TreeSitterHighlighter.shared.highlight(lines: source, language: language)
+            try Task.checkCancellation()
+            SyntaxCache.shared.store(spans, for: key)
+            if spans == nil, let plain { return plain }
+        }
+        return fileDocument(lines, syntax: SyntaxSource.displaySpans(spans, lines: source, tabWidth: tabWidth))
+    }
+
+    private static func fileDocument(_ lines: [String], syntax: [[SyntaxSpan]]?) -> DiffDocument {
         var width = 0
         let rows = lines.enumerated().map { index, text in
             width = max(width, text.utf16.count)
@@ -72,19 +109,20 @@ extension DiffDocument {
 
 struct CommitPreviewPane: View {
     let store: RepositoryStore
-    let request: DiffWindowRequest
-
     var body: some View {
         Group {
-            if request.showsFile, case .commit(let sha, let path) = request.source {
-                SnapshotView(repo: store.repo, sha: sha, path: path, findToken: store.focusDiffFindToken)
-                    .id(sha)
-            } else {
-                DiffContentView(repo: store.repo, source: request.source, findTriggerToken: store.focusDiffFindToken,
-                                showBlame: Binding(get: { request.showBlame }, set: { enabled in
-                                    guard store.commitPreview == request else { return }
-                                    store.commitPreview?.showBlame = enabled
-                                }))
+            if let request = store.commitPreview {
+                if request.showsFile, case .commit(let sha, let path) = request.source {
+                    SnapshotView(repo: store.repo, sha: sha, path: path, findToken: store.focusDiffFindToken)
+                        .id(sha)
+                } else if let model = store.commitDiff {
+                    DiffBody(model: model, embedded: true, loadsOnAppear: false)
+                        .onChange(of: store.focusDiffFindToken) { _, _ in model.openFind() }
+                        .onChange(of: model.showBlame) { _, enabled in
+                            guard store.commitDiff === model, store.commitPreview?.showBlame != enabled else { return }
+                            store.commitPreview?.showBlame = enabled
+                        }
+                }
             }
         }
         .id(store.id)
@@ -212,13 +250,27 @@ struct SnapshotView: View {
             let result = try await repo.fileBlob(path: path, revision: sha)
             try Task.checkCancellation()
             guard result.exists else { failure = "File unavailable at this commit"; return }
-            if let data = result.data,
-               let doc = try await DiffDocument.filePreview(data, path: path, tabWidth: appearance.codeTabWidth, highlight: highlight) {
-                try Task.checkCancellation()
-                model.displayFile(doc, sha: sha, path: path)
+            guard let data = result.data else { blob = result; return }
+            var earlyID: UUID?
+            let document = try await DiffDocument.filePreview(
+                data, path: path, tabWidth: appearance.codeTabWidth, highlight: highlight
+            ) { plain in
+                guard !Task.isCancelled else { return }
+                model.displayFile(plain, sha: sha, path: path)
+                earlyID = plain.id
                 isText = true
+                blob = result
             }
-            if !Task.isCancelled { blob = result }
+            try Task.checkCancellation()
+            if let document, let earlyID {
+                model.applyFileSyntax(document, replacing: earlyID)
+            } else {
+                if let document {
+                    model.displayFile(document, sha: sha, path: path)
+                    isText = true
+                }
+                blob = result
+            }
         } catch {
             if !Task.isCancelled { failure = error.localizedDescription }
         }
@@ -233,7 +285,7 @@ struct SnapshotView: View {
                     ContentUnavailableView("Empty File", systemImage: "doc")
                 } else {
                     DiffRowsView(model: model, document: doc, version: model.resultVersion, isFilePreview: true)
-                        .id(doc.id)
+                        .id(model.source)
                 }
             } else if let data = blob.data,
                       BinaryAssetKind.rasterExtensions.contains((path as NSString).pathExtension.lowercased()),

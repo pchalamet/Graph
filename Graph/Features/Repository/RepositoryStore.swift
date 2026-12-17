@@ -180,7 +180,13 @@ final class RepositoryStore {
         didSet { if !showCommitInspector { commitPreview = nil } }
     }
     /// Read-only preview in the history area, local to this repository tab.
-    var commitPreview: DiffWindowRequest?
+    var commitPreview: DiffWindowRequest? {
+        didSet {
+            if commitPreview == nil || commitPreview?.showsFile == true { commitDiff = nil }
+        }
+    }
+    /// Owned only while viewing changed files. Start loading on selection, before SwiftUI lays out the preview.
+    @ObservationIgnored var commitDiff: DiffViewModel?
     var showCommitFileTree = false
     /// Lane colour of the selected commit, published by the history view for the inspector.
     var selectedCommitAccent: Color = Palette.accent

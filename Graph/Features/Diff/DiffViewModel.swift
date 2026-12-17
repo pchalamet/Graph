@@ -107,6 +107,8 @@ final class DiffViewModel {
     /// Optional Changes pane session state & LRU cache (nil for standalone Diff/Compare windows).
     @ObservationIgnored var changesSession: ChangesSessionState?
     @ObservationIgnored var sessionFileID: String?
+    // A small cache for the immutable text diffs of this inspector's commit only.
+    @ObservationIgnored private var previewCache: DiffResultCache?
     @ObservationIgnored private var activeRefreshToken = ""
     @ObservationIgnored private var isRestoringSessionState = false
 
@@ -151,7 +153,8 @@ final class DiffViewModel {
 
     /// - Parameter hunkEditing: offers Stage / Unstage / Discard per hunk. Such a diff never starts out ignoring
     ///   whitespace, because the buttons can't be offered then.
-    init(repo: GitRepository, source: DiffSource, hunkEditing: Bool = false, showBlame: Bool = false, preferences: DiffPreferences = .load()) {
+    init(repo: GitRepository, source: DiffSource, comparison: DiffLoader.CommitComparison? = nil,
+         hunkEditing: Bool = false, showBlame: Bool = false, preferences: DiffPreferences = .load()) {
         mode = preferences.mode
         wrapLines = preferences.wrapLines
         ignoreWhitespace = preferences.ignoreWhitespace && !hunkEditing
@@ -159,6 +162,8 @@ final class DiffViewModel {
         self.showBlame = showBlame
         self.repo = repo
         self.source = source
+        self.comparison = comparison
+        if comparison != nil { previewCache = DiffResultCache(limit: 4) }
         let p = source.path
         // Provisional sides until `resolve` runs (commit parents / HEAD need git).
         switch source {
@@ -418,6 +423,7 @@ final class DiffViewModel {
         var changed = source != self.source
         if let repo, repo.url != self.repo.url {
             self.repo = repo
+            previewCache?.removeAll()
             comparison = nil
             changed = true
         }
@@ -556,6 +562,20 @@ final class DiffViewModel {
         let highlight = SyntaxSettings.isEnabled
         let needsResolve = !sidesResolved
         var a = sideA, b = sideB
+        var previewKey: String?
+        if let previewCache, needsResolve, case .commit(let sha, let path) = source, comparison?.sha == sha {
+            previewKey = cacheKey(token: "\(sha):\(path)", ignoreWhitespace: ws, highlight: highlight)
+            if let previewKey, let cached = previewCache.payload(forKey: previewKey) {
+                sideA = cached.sideA
+                sideB = cached.sideB
+                sidesResolved = true
+                isLoading = false
+                loadTask = nil
+                publish(cached.result, entries: [:], keepPosition: false, firstPublish: true)
+                if showBlame { loadBlame() }
+                return
+            }
+        }
         isLoading = true
         loadTask = Task {
             if needsResolve {
@@ -590,6 +610,10 @@ final class DiffViewModel {
             }
             guard gen == generation, !Task.isCancelled else { return }
             publish(r, entries: entries, keepPosition: keepPosition, firstPublish: !published)
+            if let previewKey, case .document(let doc, _, _) = r,
+               doc.unified.rows.count <= DiffLoader.largeFileLineLimit {
+                previewCache?.store(CachedDiffPayload(key: previewKey, sideA: a, sideB: b, result: r, hunkEntries: [:]))
+            }
             if let changesSession = self.changesSession,
                let key = self.cacheKey(token: self.activeRefreshToken, ignoreWhitespace: ws, highlight: highlight) {
                 switch r {
@@ -628,6 +652,13 @@ final class DiffViewModel {
         publish(.document(document, a: DiffSideInfo(exists: false, lineCount: 0), b: info),
                 entries: [:], keepPosition: false, firstPublish: true)
         if showBlame { loadBlame() }
+    }
+
+    /// Syntax colours arrive after the file is usable. Keep search, scroll and blame intact.
+    func applyFileSyntax(_ colored: DiffDocument, replacing id: UUID) {
+        guard case .document(let current, let a, let b) = result, current.id == id, colored.id != id else { return }
+        result = .document(colored, a: a, b: b)
+        resultVersion += 1
     }
 
     private func cancelBlame() {

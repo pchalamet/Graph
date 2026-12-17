@@ -561,6 +561,9 @@ final class ChangesViewHostingTests: XCTestCase {
         XCTAssertEqual(container.scrollView.frame, container.bounds)
         let file = try XCTUnwrap(find("commit-diff:a.txt", in: hv))
         XCTAssertTrue(file.accessibilityPerformPress?() ?? false)
+        // A click can start the diff immediately with the inspector's existing metadata.
+        XCTAssertEqual(store.commitDiff?.comparison?.sha, commit.id)
+        XCTAssertEqual(store.commitDiff?.comparison?.files, store.cachedCommitFiles(for: commit.id))
         try await settle(hv, until: { text().contains("after") }, seconds: 3)
         XCTAssertTrue(text().contains("after"))
         XCTAssertNil(store.diffRequest)
@@ -584,6 +587,7 @@ final class ChangesViewHostingTests: XCTestCase {
             descendants(NSTableView.self, in: hv).first { !$0.isDescendant(of: container) && $0.numberOfRows == 2 }
         }
         try await settle(hv, until: { tree() != nil }, seconds: 3)
+        XCTAssertNil(store.commitDiff)
         let list = try XCTUnwrap(tree())
         list.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
         try await settle(hv, until: { text() == ["unchanged"] }, seconds: 3)

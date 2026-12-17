@@ -195,7 +195,10 @@ struct DiffTableView: NSViewRepresentable {
             if newDocument || old.mode != new.mode || old.wrap != new.wrap || blameLayoutChanged || appearanceChanged {
                 style = new.style
             }
-            if newDocument || old.mode != new.mode { textSelection = nil }
+            // SnapshotView keys this table by source. Late syntax colours for that
+            // file do not change the text or invalidate the user's selection.
+            let recoloring = old.isFilePreview && new.isFilePreview && !modelChanged && newDocument
+            if (newDocument && !recoloring) || old.mode != new.mode { textSelection = nil }
             if newDocument || old.showBlame != new.showBlame {
                 hoveredBlameSHA = nil
                 blamePopover?.performClose(nil)
