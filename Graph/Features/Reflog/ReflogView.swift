@@ -432,6 +432,7 @@ private struct ReflogDetailPane: View {
             .padding(.bottom, Spacing.s)
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color(nsColor: Palette.commitDetailBackground))
         .task(id: entry.sha) {
             // A cached commit swaps in place: no spinner while arrowing through entries already seen.
             if let cached = store.cachedCommitFiles(for: entry.sha) {
