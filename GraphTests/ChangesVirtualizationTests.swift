@@ -428,6 +428,61 @@ final class ChangesViewHostingTests: XCTestCase {
         XCTAssertEqual(selections.count, 1)
     }
 
+    func testHistoryInspectorDragToCloseAndReopen() async throws {
+        let temp = try await TempRepo(initialFiles: ["a.txt": "hello"])
+        let store = RepositoryStore(repo: temp.repo)
+        await store.reload()
+        let sha = try XCTUnwrap(store.headSHA)
+        store.selectedCommitID = sha
+        store.showCommitInspector = true
+        store.showCommitFileTree = true
+        let suite = "GraphTests.inspector.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(0.0, forKey: "history.inspectorWidth")
+        let workspace = WorkspaceStore(defaults: defaults)
+        let tab = RepositoryTab(content: .repository(url: temp.dir, store: store, error: nil))
+        workspace.adoptTabsForTesting([tab], active: tab.id)
+        let (window, hv) = host(RepositoryContentView(store: store, workspace: workspace).defaultAppStorage(defaults))
+        defer { window.close() }
+
+        func inspector() -> NSScrollView? {
+            descendants(SnapshotCell.self, in: hv).first?.enclosingScrollView
+        }
+        func drag(by distance: CGFloat) async throws {
+            let scroll = try XCTUnwrap(inspector())
+            let frame = scroll.convert(scroll.bounds, to: nil)
+            let start = NSPoint(x: frame.minX - 0.5, y: frame.midY)
+            window.makeKeyAndOrderFront(nil)
+            for (type, dx) in [(NSEvent.EventType.leftMouseDown, CGFloat.zero),
+                               (.leftMouseDragged, distance / 2), (.leftMouseDragged, distance), (.leftMouseUp, distance)] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: start.x + dx, y: start.y),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                NSApp.sendEvent(event)
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        }
+
+        try await settle(hv, until: { inspector() != nil }, seconds: 3)
+        let initial = try XCTUnwrap(inspector()).frame.width
+        XCTAssertEqual(initial, Sizing.commitInspectorWidth.ideal, accuracy: 1)
+        try await drag(by: initial - 210)
+        try await settle(hv, until: { inspector()?.frame.width == Sizing.commitInspectorWidth.min })
+        XCTAssertEqual(try XCTUnwrap(inspector()).frame.width, Sizing.commitInspectorWidth.min, accuracy: 1)
+        try await drag(by: -60)
+        try await settle(hv, until: { inspector()?.frame.width == 330 })
+        XCTAssertEqual(try XCTUnwrap(inspector()).frame.width, 330, accuracy: 1)
+        try await drag(by: 330)
+        try await settle(hv, until: { inspector() == nil })
+        XCTAssertFalse(store.showCommitInspector)
+        XCTAssertNil(inspector())
+        XCTAssertEqual(store.selectedCommitID, sha)
+        store.toggleRightInspector()
+        try await settle(hv, until: { inspector() != nil }, seconds: 3)
+        XCTAssertEqual(try XCTUnwrap(inspector()).frame.width, 330, accuracy: 1)
+    }
+
     func testRightInspectorSwitchesChangedFilesBetweenTreeAndList() async throws {
         let temp = try await TempRepo(initialFiles: ["keep.txt": "unchanged"])
         try temp.write("src/lib/a.txt", "added")

@@ -240,3 +240,103 @@ struct GlassMenuLabel<Content: View>: View {
         .contentShape(Capsule())
     }
 }
+
+/// Keep the leading content mounted when the inspector closes. Only persist
+/// completed resizes, so dragging shut preserves the previous open width.
+struct FixedTrailingSplit<Leading: View, Trailing: View>: View {
+    let width: (min: CGFloat, ideal: CGFloat, max: CGFloat)
+    let isPresented: Bool
+    @AppStorage private var stored: Double
+    @State private var translation: CGFloat = 0
+    private let onClose: (() -> Void)?
+    private let leading: Leading
+    private let trailing: Trailing
+
+    init(width: (min: CGFloat, ideal: CGFloat, max: CGFloat), storageKey: String,
+         isPresented: Bool = true, onClose: (() -> Void)? = nil,
+         @ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing) {
+        self.width = width
+        self.isPresented = isPresented
+        self.onClose = onClose
+        _stored = AppStorage(wrappedValue: Double(width.ideal), storageKey)
+        self.leading = leading()
+        self.trailing = trailing()
+    }
+
+    private func resizedWidth(_ translation: CGFloat) -> CGFloat {
+        let saved = stored > 0 ? CGFloat(stored) : width.ideal
+        let proposed = min(width.max, max(width.min, saved)) - translation
+        // Snap shut past the midpoint so the pointer needn't leave a full-screen window.
+        if onClose != nil && proposed < width.min / 2 { return 0 }
+        return min(width.max, max(width.min, proposed))
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            leading
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+            if isPresented {
+                handle.zIndex(1)
+                trailing
+                    .frame(width: resizedWidth(translation))
+                    .frame(maxHeight: .infinity)
+                    .clipped()
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var handle: some View {
+        InspectorDivider { delta in
+            translation = delta
+        } ended: { delta in
+            translation = 0
+            let next = resizedWidth(delta)
+            if next == 0 {
+                onClose?()
+            } else {
+                stored = Double(next)
+            }
+        }
+        .frame(width: 9)
+        .padding(.horizontal, -4)
+        .frame(maxHeight: .infinity)
+    }
+}
+
+/// A one-point rule with a wider hit target above the adjacent AppKit tables.
+private struct InspectorDivider: NSViewRepresentable {
+    let changed: (CGFloat) -> Void
+    let ended: (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> Handle { Handle() }
+
+    func updateNSView(_ view: Handle, context: Context) {
+        view.actions = self
+    }
+
+    final class Handle: NSView {
+        var actions: InspectorDivider?
+        private var start: CGFloat?
+
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor.separatorColor.setFill()
+            NSRect(x: bounds.midX - 0.5, y: 0, width: 1, height: bounds.height).fill()
+        }
+
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) { start = event.locationInWindow.x }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let start else { return }
+            actions?.changed(event.locationInWindow.x - start)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard let start else { return }
+            self.start = nil
+            actions?.ended(event.locationInWindow.x - start)
+        }
+    }
+}

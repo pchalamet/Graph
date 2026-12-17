@@ -207,33 +207,27 @@ struct RepositoryContentView: View {
             }
             .navigationSplitViewColumnWidth(min: Sizing.sidebarWidth.min, ideal: Sizing.sidebarWidth.ideal, max: Sizing.sidebarWidth.max)
         } detail: {
-            VStack(spacing: 0) {
-                WorkspaceTabBar(workspace: workspace)
-                Group {
-                    if let store {
-                        DetailPaneHost(store: store, isStoreLive: isOpenInWorkspace)
-                    } else {
-                        placeholderDetail
+            FixedTrailingSplit(
+                width: Sizing.commitInspectorWidth,
+                storageKey: "history.inspectorWidth",
+                isPresented: showsCommitInspector,
+                onClose: { store?.showCommitInspector = false }
+            ) {
+                VStack(spacing: 0) {
+                    WorkspaceTabBar(workspace: workspace)
+                    Group {
+                        if let store {
+                            DetailPaneHost(store: store, isStoreLive: isOpenInWorkspace)
+                        } else {
+                            placeholderDetail
+                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } trailing: {
+                if let store { CommitInspectorHost(store: store) }
             }
-            // Attached to the whole detail column (tab strip included) so the panel runs up to the toolbar
-            // and the tab strip only spans the content beside it.
-            .inspector(isPresented: inspectorBinding) {
-                if let store {
-                    // Reads the selection itself, so moving it re-evaluates this panel and not the whole split view.
-                    CommitInspectorHost(store: store)
-                        .inspectorColumnWidth(
-                            min: Sizing.commitInspectorWidth.min,
-                            ideal: Sizing.commitInspectorWidth.ideal,
-                            max: Sizing.commitInspectorWidth.max
-                        )
-                }
-            }
-            // The minimum goes on the column *including* the inspector. Put before `.inspector`, it would apply to
-            // the content beside the panel only, so the window minimum became sidebar + 780 + inspector width: a
-            // wide sidebar and inspector pushed the window past the screen edge and it could not be shrunk back.
+            // The window minimum includes the inspector, even at its widest setting.
             .frame(minWidth: Sizing.repositoryMin.width,
                    minHeight: Sizing.repositoryMin.height)
         }
@@ -279,18 +273,9 @@ struct RepositoryContentView: View {
         workspace.tabs.contains { $0.store === candidate }
     }
 
-    private var inspectorBinding: Binding<Bool> {
-        Binding(
-            get: {
-                guard let store else { return false }
-                return store.isShowingHistory
-                    && store.showCommitInspector
-                    && store.hasSelectedCommit
-            },
-            set: { newValue in
-                store?.showCommitInspector = newValue
-            }
-        )
+    private var showsCommitInspector: Bool {
+        guard let store else { return false }
+        return store.isShowingHistory && store.showCommitInspector && store.hasSelectedCommit
     }
 }
 
