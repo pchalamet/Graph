@@ -189,6 +189,7 @@ private struct WorkspaceWindowAccessor: NSViewRepresentable {
 struct RepositoryContentView: View {
     let store: RepositoryStore?
     @Bindable var workspace: WorkspaceStore
+    @Environment(\.displayScale) private var displayScale
     /// Last measured compact state. `onGeometryChange` only fires when it flips, so a store that takes over this
     /// view on a tab switch is told explicitly.
     @State private var isCompact = false
@@ -230,6 +231,11 @@ struct RepositoryContentView: View {
             // The window minimum includes the inspector, even at its widest setting.
             .frame(minWidth: Sizing.repositoryMin.width,
                    minHeight: Sizing.repositoryMin.height)
+            .overlay(alignment: .top) {
+                Color(nsColor: .separatorColor)
+                    .frame(height: 1 / displayScale)
+                    .allowsHitTesting(false)
+            }
         }
         .onGeometryChange(for: Bool.self) { $0.size.width < Sizing.compactToolbarBelow } action: { compact in
             // Hop out of the layout pass before touching observable state.
