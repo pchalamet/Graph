@@ -6,6 +6,7 @@ import AppKit
 struct ChangesView: View {
     @Bindable var store: RepositoryStore
 
+    @State private var showBlame = false
     @State private var pendingDiscard: [FileChange] = []
     @State private var pendingHunkDiscard: PendingHunkDiscard?
     @State private var pendingLinesDiscard: PendingLinesDiscard?
@@ -193,12 +194,14 @@ struct ChangesView: View {
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(.quaternary, in: Capsule())
                     Spacer()
-                    Button {
-                        store.openDiff(source(for: c), showBlame: true)
-                    } label: { Image(systemName: "person.text.rectangle") }
-                    .buttonStyle(.borderless)
+                    Toggle(isOn: $showBlame) {
+                        Label("Blame", systemImage: "person.text.rectangle")
+                    }
+                    .labelStyle(.iconOnly)
+                    .toggleStyle(.button)
                     .pointingHandCursor()
-                    .help("Open Blame in Separate Window")
+                    .accessibilityIdentifier("changes-blame")
+                    .help("Toggle Blame Annotations")
                     Button {
                         store.openDiff(source(for: c), showBlame: false)
                     } label: { Image(systemName: "arrow.up.forward.app") }
@@ -212,7 +215,7 @@ struct ChangesView: View {
                 // and scroll/fold state immediately from `store.sessionState.changes`.
                 DiffContentView(repo: store.repo, source: source(for: c),
                                 refreshToken: "\(c.id)|\(c.additions)|\(c.deletions)|\(session.diffRefresh)|\(store.workingTreeVersion)",
-                                findTriggerToken: store.focusDiffFindToken,
+                                findTriggerToken: store.focusDiffFindToken, showBlame: $showBlame,
                                 fileID: c.id,
                                 changesSession: session,
                                 hunkActions: handleHunk,

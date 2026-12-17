@@ -236,7 +236,7 @@ struct CommitDetailView: View {
                 }
             }
             Button("Show Blame") {
-                store.openDiff(.commit(sha: commit.id, path: file.path), showBlame: true)
+                browser.preview(commit.id, file.path, showFile: false, showBlame: true)
             }
             Divider()
             Button("Copy File Path") {

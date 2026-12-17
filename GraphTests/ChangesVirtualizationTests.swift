@@ -385,6 +385,41 @@ final class ChangesViewHostingTests: XCTestCase {
         XCTAssertTrue(descendants(DiffNSTableView.self, in: hv).isEmpty)
     }
 
+    private func find(_ id: String, in element: AnyObject) -> AnyObject? {
+        if element.accessibilityIdentifier?() == id { return element }
+        for child in element.accessibilityChildren?() ?? [] {
+            if let match = find(id, in: child as AnyObject) { return match }
+        }
+        return nil
+    }
+
+    func testChangesBlameTogglesInPlace() async throws {
+        let temp = try await TempRepo(initialFiles: ["a.txt": "original\n"])
+        try temp.write("a.txt", "original\nnew\n")
+        let store = RepositoryStore(repo: temp.repo)
+        await store.reload()
+        let attribute = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+        let previous = NSApp.accessibilityAttributeValue(attribute) as? Bool ?? false
+        NSApp.accessibilitySetValue(true, forAttribute: attribute)
+        defer { NSApp.accessibilitySetValue(previous, forAttribute: attribute) }
+        let (window, hv) = host(ChangesView(store: store))
+        defer { window.close() }
+        try await settle(hv, until: { self.descendants(DiffNSTableView.self, in: hv).first != nil }, seconds: 3)
+        let table = try XCTUnwrap(descendants(DiffNSTableView.self, in: hv).first)
+        let button = try XCTUnwrap(find("changes-blame", in: hv))
+        XCTAssertTrue(button.accessibilityPerformPress?() ?? false)
+        try await settle(hv, until: { table.coordinator?.snapshot.blameDocument != nil }, seconds: 3)
+        let blame = try XCTUnwrap(table.coordinator?.snapshot.blameDocument)
+        XCTAssertEqual(blame.line(at: 1)?.commitSHA, store.headSHA)
+        XCTAssertEqual(blame.line(at: 2)?.commitSHA, BlameCommit.uncommittedSHA)
+        XCTAssertTrue(table.coordinator?.snapshot.showBlame == true)
+        XCTAssertNil(store.diffRequest)
+        XCTAssertTrue(button.accessibilityPerformPress?() ?? false)
+        try await settle(hv, until: { table.coordinator?.snapshot.showBlame == false })
+        XCTAssertTrue(table.coordinator?.snapshot.showBlame == false)
+        XCTAssertNil(store.diffRequest)
+    }
+
     func testRightInspectorPreviewsDiffAndSnapshotInPlace() async throws {
         let temp = try await TempRepo(initialFiles: ["a.txt": "before", "b.txt": "unchanged"])
         try temp.write("a.txt", "after")
@@ -408,13 +443,6 @@ final class ChangesViewHostingTests: XCTestCase {
         }.defaultAppStorage(defaults))
         defer { window.close() }
 
-        func find(_ id: String, in element: AnyObject) -> AnyObject? {
-            if element.accessibilityIdentifier?() == id { return element }
-            for child in element.accessibilityChildren?() ?? [] {
-                if let match = find(id, in: child as AnyObject) { return match }
-            }
-            return nil
-        }
         func text() -> [String] {
             let table = descendants(DiffNSTableView.self, in: hv).first
             return table?.coordinator?.snapshot.layout.rows.compactMap { $0.right?.text } ?? []
@@ -426,6 +454,20 @@ final class ChangesViewHostingTests: XCTestCase {
         XCTAssertTrue(file.accessibilityPerformPress?() ?? false)
         try await settle(hv, until: { text().contains("after") }, seconds: 3)
         XCTAssertTrue(text().contains("after"))
+        XCTAssertNil(store.diffRequest)
+        let table = try XCTUnwrap(descendants(DiffNSTableView.self, in: hv).first)
+        let browser = CommitBrowser(store: store)
+        browser.preview(commit.id, "a.txt", showFile: false, showBlame: true)
+        try await settle(hv, until: { table.coordinator?.snapshot.blameDocument != nil }, seconds: 3)
+        XCTAssertEqual(table.coordinator?.snapshot.blameDocument?.line(at: 1)?.commitSHA, commit.id)
+        XCTAssertTrue(table.coordinator?.snapshot.showBlame == true)
+        XCTAssertNil(store.diffRequest)
+        browser.preview(commit.id, "a.txt", showFile: false)
+        try await settle(hv, until: { table.coordinator?.snapshot.showBlame == false })
+        XCTAssertTrue(table.coordinator?.snapshot.showBlame == false)
+        browser.preview(commit.id, "a.txt", showFile: false, showBlame: true)
+        try await settle(hv, until: { table.coordinator?.snapshot.showBlame == true })
+        XCTAssertTrue(table.coordinator?.snapshot.showBlame == true)
         XCTAssertNil(store.diffRequest)
         let toggle = try XCTUnwrap(find("commit-file-tree", in: hv))
         XCTAssertTrue(toggle.accessibilityPerformPress?() ?? false)

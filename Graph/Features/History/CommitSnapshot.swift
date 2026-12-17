@@ -15,10 +15,11 @@ struct CommitBrowser {
     let store: RepositoryStore
     var repo: GitRepository { store.repo }
 
-    func preview(_ sha: String, _ path: String, showFile: Bool) {
+    func preview(_ sha: String, _ path: String, showFile: Bool, showBlame: Bool = false) {
         store.commitPreview = showFile
             ? .file(repoPath: repo.url.path, sha: sha, path: path)
-            : DiffWindowRequest(repoPath: repo.url.path, source: .commit(sha: sha, path: path), showCommitFiles: true)
+            : DiffWindowRequest(repoPath: repo.url.path, source: .commit(sha: sha, path: path),
+                                showBlame: showBlame, showCommitFiles: true)
     }
 }
 
@@ -58,7 +59,11 @@ struct CommitPreviewPane: View {
                 SnapshotView(repo: store.repo, sha: sha, path: path, findToken: store.focusDiffFindToken)
                     .id(sha)
             } else {
-                DiffContentView(repo: store.repo, source: request.source, findTriggerToken: store.focusDiffFindToken)
+                DiffContentView(repo: store.repo, source: request.source, findTriggerToken: store.focusDiffFindToken,
+                                showBlame: Binding(get: { request.showBlame }, set: { enabled in
+                                    guard store.commitPreview == request else { return }
+                                    store.commitPreview?.showBlame = enabled
+                                }))
             }
         }
         .id(store.id)

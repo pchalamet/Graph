@@ -79,7 +79,8 @@ final class DiffViewModel {
     var showBlame = false {
         didSet {
             if oldValue != showBlame, !isRestoringSessionState {
-                if showBlame { loadBlame() }
+                // A pending diff resolves the correct side (including deletions) before loading blame.
+                if showBlame && !isLoading { loadBlame() }
                 else { cancelBlame() }
             }
         }

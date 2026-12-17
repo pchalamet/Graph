@@ -9,6 +9,7 @@ struct DiffContentView: View {
     let source: DiffSource
     let refreshToken: String
     var findTriggerToken: Int = 0
+    let showBlame: Binding<Bool>?
     var fileID: String? = nil
     var changesSession: ChangesSessionState? = nil
     let hunkActions: ((HunkAction, HunkEntry, String) -> Void)?
@@ -20,7 +21,7 @@ struct DiffContentView: View {
     ///     with the action, the hunk and the file path.
     ///   - refreshToken: changing it reloads the diff in place (scroll position is kept).
     init(repo: GitRepository, source: DiffSource, refreshToken: String = "",
-         findTriggerToken: Int = 0,
+         findTriggerToken: Int = 0, showBlame: Binding<Bool>? = nil,
          fileID: String? = nil,
          changesSession: ChangesSessionState? = nil,
          hunkActions: ((HunkAction, HunkEntry, String) -> Void)? = nil,
@@ -29,6 +30,7 @@ struct DiffContentView: View {
         self.source = source
         self.refreshToken = refreshToken
         self.findTriggerToken = findTriggerToken
+        self.showBlame = showBlame
         self.fileID = fileID
         self.changesSession = changesSession
         self.hunkActions = hunkActions
@@ -36,7 +38,8 @@ struct DiffContentView: View {
         // Nothing may load here: this runs on every evaluation of the parent's body, and `State` drops all but the
         // first model. Loading from a dropped one also made the parent observe it, so its progress re-evaluated the
         // parent, which made another one, starting git without end.
-        let m = DiffViewModel(repo: repo, source: source, hunkEditing: hunkActions != nil)
+        let m = DiffViewModel(repo: repo, source: source, hunkEditing: hunkActions != nil,
+                              showBlame: showBlame?.wrappedValue ?? false)
         m.hunkHandler = hunkActions
         m.lineHandler = lineActions
         _model = State(initialValue: m)
@@ -77,6 +80,13 @@ struct DiffContentView: View {
                 } else {
                     model.reloadSoon()
                 }
+            }
+            // Keep the header and the diff toolbar in sync, including restored per-file state in Changes.
+            .onChange(of: showBlame?.wrappedValue) { _, enabled in
+                if let enabled, enabled != model.showBlame { model.showBlame = enabled }
+            }
+            .onChange(of: model.showBlame) { _, enabled in
+                if let showBlame, enabled != showBlame.wrappedValue { showBlame.wrappedValue = enabled }
             }
             .onChange(of: findTriggerToken) { _, _ in model.openFind() }
             .onDisappear { model.saveCurrentSessionState() }
@@ -173,6 +183,9 @@ struct DiffBody: View {
         VStack(spacing: 0) {
             DiffBreadcrumbBar(model: model)
             Divider()
+            if model.showBlame, let error = model.blameError, !model.isShowingVisualOrBinary {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary).padding(6)
+            }
             if model.isFindPresented && !model.isShowingVisualOrBinary {
                 DiffFindBar(model: model)
                 Divider()
