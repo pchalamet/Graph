@@ -69,7 +69,7 @@ struct ChangeListView: NSViewRepresentable {
         table.intercellSpacing = .zero
         table.allowsMultipleSelection = true
         table.allowsEmptySelection = true
-        table.floatsGroupRows = true
+        table.floatsGroupRows = false
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.setAccessibilityLabel("Changed files")
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ChangeColumn"))
@@ -134,9 +134,13 @@ struct ChangeListView: NSViewRepresentable {
                 forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    if let self, !self.isRestoringScroll, let clip = self.scrollView?.contentView {
-                        self.parent.scrollOffset?.y = max(0, clip.bounds.origin.y)
+                    guard let self, let clip = self.scrollView?.contentView else { return }
+                    let offset = max(0, clip.bounds.origin.y)
+                    // AppKit adds a full-width shadow to the first floating header even at rest.
+                    if let table = self.table, table.floatsGroupRows != (offset > 0) {
+                        table.floatsGroupRows = offset > 0
                     }
+                    if !self.isRestoringScroll { self.parent.scrollOffset?.y = offset }
                 }
             }
         }
@@ -244,7 +248,6 @@ struct ChangeListView: NSViewRepresentable {
             case .file(let change):
                 guard let cell = view as? ChangeCellView else { return }
                 cell.configure(change, canToggle: parent.canToggle(change),
-                               separatorAbove: index.change(atRow: row - 1) == nil,
                                separatorBelow: index.change(atRow: row + 1) != nil)
                 cell.onToggle = { [weak self] in
                     guard let self, self.parent.canToggle(change) else { return }
@@ -410,8 +413,7 @@ final class ChangeCellView: NSTableCellView, NSViewToolTipOwner {
     private static let countFont = NSFont.monospacedSystemFont(ofSize: AppFont.label.size, weight: .medium)
 
     private(set) var change: FileChange?
-    /// Under the section header, and between files.
-    private var separatorAbove = false
+    /// Only between files in the same section.
     private var separatorBelow = false
     var onToggle: (() -> Void)?
 
@@ -434,9 +436,9 @@ final class ChangeCellView: NSTableCellView, NSViewToolTipOwner {
     override var isFlipped: Bool { true }
     override var backgroundStyle: NSView.BackgroundStyle { didSet { needsDisplay = true } }
 
-    func configure(_ change: FileChange, canToggle: Bool, separatorAbove: Bool, separatorBelow: Bool) {
+    func configure(_ change: FileChange, canToggle: Bool, separatorBelow: Bool) {
         if checkbox.isEnabled != canToggle { checkbox.isEnabled = canToggle }
-        guard self.change != change || self.separatorAbove != separatorAbove || self.separatorBelow != separatorBelow else { return }
+        guard self.change != change || self.separatorBelow != separatorBelow else { return }
         if self.change?.id != change.id {
             checkbox.state = change.staged ? .on : .off
             let action = change.staged ? "Unstage" : "Stage"
@@ -445,7 +447,6 @@ final class ChangeCellView: NSTableCellView, NSViewToolTipOwner {
             checkbox.setAccessibilityHelp(checkbox.toolTip)
         }
         self.change = change
-        self.separatorAbove = separatorAbove
         self.separatorBelow = separatorBelow
         updateToolTip()
         needsDisplay = true
@@ -556,12 +557,11 @@ final class ChangeCellView: NSTableCellView, NSViewToolTipOwner {
 
     /// Separators hide where they would touch a selection highlight.
     private func drawSeparators(in ctx: CGContext) {
-        guard separatorAbove || separatorBelow, let table = enclosingTableView else { return }
+        guard separatorBelow, let table = enclosingTableView else { return }
         let row = table.row(for: self)
         guard row >= 0, !table.isRowSelected(row) else { return }
         ctx.setFillColor(NSColor.separatorColor.cgColor)
-        if separatorAbove { ctx.fill(CGRect(x: 0, y: 0, width: bounds.width, height: 1)) }
-        if separatorBelow, !table.isRowSelected(row + 1) {
+        if !table.isRowSelected(row + 1) {
             ctx.fill(CGRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1))
         }
     }
@@ -661,6 +661,8 @@ final class ChangeHeaderCellView: NSTableCellView, ChangeHostedControl {
     override func draw(_ dirtyRect: NSRect) {
         guard let section, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let h = bounds.height
+        ctx.setFillColor(NSColor.separatorColor.withAlphaComponent(0.06).cgColor)
+        ctx.fill(CGRect(x: 0, y: h - 1, width: bounds.width, height: 1))
         let title = CanvasText.line(section.title, font: Self.titleFont, color: .secondaryLabelColor)
         CanvasText.draw(title, x: 0, baseline: CanvasText.baseline(Self.titleFont, top: 0, height: h), in: ctx)
 

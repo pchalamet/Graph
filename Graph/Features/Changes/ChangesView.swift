@@ -96,10 +96,9 @@ struct ChangesView: View {
                         .pointingHandCursor()
                 }
             } else {
-                FixedLeadingSplit(width: Sizing.changesListWidth, trailingMin: Sizing.fileDiffMinWidth,
-                                  storageKey: "changes.listWidth") {
-                    leftColumn
-                } trailing: {
+                FileDiffSplit(listEdge: .trailing, width: Sizing.changesListWidth, storageKey: "changes.listWidth") {
+                    changesInspector
+                } diff: {
                     diffPane
                 }
             }
@@ -131,12 +130,15 @@ struct ChangesView: View {
         }
     }
 
-    // MARK: Left
+    // MARK: Changes inspector
 
-    private var leftColumn: some View {
+    private var changesInspector: some View {
         @Bindable var changesSession = session
         let index = index
         return VStack(spacing: 0) {
+            CommitComposer(store: store)
+                .padding(10)
+
             ChangeListView(
                 repoID: store.id,
                 scrollOffset: changesSession.listScroll,
@@ -148,10 +150,8 @@ struct ChangesView: View {
                 actions: listActions
             )
             .frame(maxHeight: .infinity)
-
-            CommitComposer(store: store)
-                .padding(10)
         }
+        .background(Color(nsColor: Palette.commitDetailBackground))
     }
 
     private var listActions: ChangeListActions {
@@ -180,7 +180,7 @@ struct ChangesView: View {
         )
     }
 
-    // MARK: Right
+    // MARK: Diff
 
     @ViewBuilder
     private var diffPane: some View {
@@ -329,7 +329,7 @@ private struct CommitComposer: View {
                 subjectCounter
                 generateButton
             }
-            Divider()
+            Divider().opacity(0.5)
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $draft.details)
                     .appFont(.control)
@@ -355,9 +355,10 @@ private struct CommitComposer: View {
                             commit()
                         } label: {
                             Text(draft.amend ? "Amend Commit" : (store.status.mergeInProgress ? "Commit Merge" : "Commit"))
+                                .foregroundStyle(canCommit ? Color.white : Color(nsColor: .secondaryLabelColor))
                                 .frame(minWidth: 70)
                         }
-                        .glassButtonStyle(prominent: true)
+                        .glassButtonStyle(prominent: canCommit)
                         .keyboardShortcut(.return, modifiers: .command)
                         .disabled(!canCommit)
                         .pointingHandCursor(canCommit)
@@ -377,6 +378,7 @@ private struct CommitComposer: View {
         .padding(12)
         .onGeometryChange(for: Bool.self) { $0.size.width < Sizing.commitIdentityInlineWidth } action: { compactActions = $0 }
         .glassCard(cornerRadius: Radius.panel)
+        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: Radius.panel))
         .onAppear { prefillMerge(); consumeRestoredMessage() }
         .onChange(of: store.id) { _, _ in
             generationTask?.cancel()
@@ -694,8 +696,7 @@ struct StashDetailView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            FixedLeadingSplit(width: Sizing.stashListWidth, trailingMin: Sizing.fileDiffMinWidth,
-                              storageKey: "stash.listWidth") {
+            FileDiffSplit(listEdge: .leading, width: Sizing.stashListWidth, storageKey: "stash.listWidth") {
                 if !loaded {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if files.isEmpty {
@@ -723,7 +724,7 @@ struct StashDetailView: View {
                     .listStyle(.inset)
                     .scrollContentBackground(.hidden)
                 }
-            } trailing: {
+            } diff: {
                 if let path = selected {
                     DiffContentView(repo: store.repo, source: .commit(sha: stash.sha, path: path)).id(path)
                 } else {
@@ -795,40 +796,34 @@ struct StashDetailView: View {
 
 // MARK: - Split
 
-/// Two panes with a draggable divider where only the leading pane has a width of its own.
-///
-/// Used instead of `HSplitView`: that wraps each pane in its own hosting view and re-proposes sizes to both on every
-/// layout, so opening / closing the sidebar (which resizes this whole screen on every animation frame) re-laid out the
-/// file list and the commit composer (a `List`, a `TextEditor` and glass controls) each frame. Here the leading pane
-/// is always proposed the same fixed width, so SwiftUI reuses its layout and only the trailing pane follows the window.
-private struct FixedLeadingSplit<Leading: View, Trailing: View>: View {
+/// Keep the file list and composer at a fixed width during sidebar animations.
+/// Only the diff needs to follow the window as it resizes.
+private struct FileDiffSplit<FileList: View, Diff: View>: View {
+    let listEdge: HorizontalEdge
     let width: (min: CGFloat, ideal: CGFloat, max: CGFloat)
-    let trailingMin: CGFloat
     @AppStorage private var stored: Double
     @State private var dragStart: Double?
-    private let leading: Leading
-    private let trailing: Trailing
+    private let list: FileList
+    private let diff: Diff
 
-    init(width: (min: CGFloat, ideal: CGFloat, max: CGFloat), trailingMin: CGFloat, storageKey: String,
-         @ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing) {
+    init(listEdge: HorizontalEdge, width: (min: CGFloat, ideal: CGFloat, max: CGFloat), storageKey: String,
+         @ViewBuilder list: () -> FileList, @ViewBuilder diff: () -> Diff) {
+        self.listEdge = listEdge
         self.width = width
-        self.trailingMin = trailingMin
         _stored = AppStorage(wrappedValue: Double(width.ideal), storageKey)
-        self.leading = leading()
-        self.trailing = trailing()
+        self.list = list()
+        self.diff = diff()
     }
 
-    private var leadingWidth: CGFloat { min(width.max, max(width.min, CGFloat(stored))) }
+    private var listWidth: CGFloat { min(width.max, max(width.min, CGFloat(stored))) }
 
     var body: some View {
+        let files = list.frame(width: listWidth).frame(maxHeight: .infinity)
+        let preview = diff.frame(minWidth: Sizing.fileDiffMinWidth, maxWidth: .infinity, maxHeight: .infinity)
         HStack(spacing: 0) {
-            leading
-                .frame(width: leadingWidth)
-                .frame(maxHeight: .infinity)
-            handle
-                .zIndex(1)   // above both panes, so the whole grab area (which overlaps them) takes the drag
-            trailing
-                .frame(minWidth: trailingMin, maxWidth: .infinity, maxHeight: .infinity)
+            if listEdge == .leading { files } else { preview }
+            handle.zIndex(1)
+            if listEdge == .leading { preview } else { files }
         }
     }
 
@@ -846,9 +841,10 @@ private struct FixedLeadingSplit<Leading: View, Trailing: View>: View {
                     .gesture(
                         DragGesture(minimumDistance: 1, coordinateSpace: .global)
                             .onChanged { drag in
-                                let start = dragStart ?? Double(leadingWidth)
+                                let start = dragStart ?? Double(listWidth)
                                 dragStart = start
-                                let next = min(Double(width.max), max(Double(width.min), start + drag.translation.width))
+                                let delta = listEdge == .leading ? drag.translation.width : -drag.translation.width
+                                let next = min(Double(width.max), max(Double(width.min), start + delta))
                                 if next != stored { stored = next }
                             }
                             .onEnded { _ in dragStart = nil }

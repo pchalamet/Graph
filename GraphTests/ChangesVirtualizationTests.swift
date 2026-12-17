@@ -159,6 +159,20 @@ final class ChangesViewHostingTests: XCTestCase {
                          charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
     }
 
+    func testChangesInspectorIsRightOfDiff() async throws {
+        let repo = try await TempRepo(initialFiles: ["a.txt": "before\n"])
+        try repo.write("a.txt", "after\n")
+        let store = RepositoryStore(repo: repo.repo)
+        await store.reload()
+        let (window, hostView) = host(ChangesView(store: store))
+        defer { window.close() }
+        try await settle(hostView, until: { self.descendants(DiffNSTableView.self, in: hostView).first != nil }, seconds: 3)
+        let diff = try XCTUnwrap(descendants(DiffNSTableView.self, in: hostView).first?.enclosingScrollView)
+        let files = try XCTUnwrap(descendants(ChangeTableView.self, in: hostView).first?.enclosingScrollView)
+        XCTAssertLessThanOrEqual(diff.convert(diff.bounds, to: hostView).maxX,
+                                 files.convert(files.bounds, to: hostView).minX)
+    }
+
     func testListSelectsFirstFileAndSpaceStagesTheSelection() async throws {
         let r = try await TempRepo(initialFiles: ["a.txt": "1\n", "b.txt": "1\n"])
         try r.write("a.txt", "2\n")
