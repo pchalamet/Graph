@@ -264,6 +264,25 @@ final class RepositoryWatcher: @unchecked Sendable {
         return result
     }
 
+    /// Ephemeral build/dependency/cache directories ignored by working-tree FSEvents classification so builds
+    /// and package installs do not spam `git status` reloads.
+    static let ignoredWorkingTreeDirectories: Set<String> = [
+        ".build",
+        "DerivedData",
+        "node_modules",
+        ".next",
+        ".turbo",
+        ".nuxt",
+        ".svelte-kit",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".venv",
+        ".tox",
+        ".gradle",
+    ]
+
     private static func classifySingle(
         path: String,
         workingTree: String,
@@ -286,6 +305,10 @@ final class RepositoryWatcher: @unchecked Sendable {
         // Regular working tree file change.
         if let rel = relativePath(of: path, inside: workingTree), !rel.isEmpty {
             if rel == ".git" || rel.hasPrefix(".git/") { return nil }
+            let components = rel.split(separator: "/")
+            if components.dropLast().contains(where: { ignoredWorkingTreeDirectories.contains(String($0)) }) {
+                return nil
+            }
             if rel == ".gitmodules" { return .full }
             return .workingTree
         }
@@ -300,6 +323,15 @@ final class RepositoryWatcher: @unchecked Sendable {
         }
         if rel == "index" {
             return .workingTree
+        }
+        if rel.hasPrefix("modules/") {
+            if rel.contains("/objects/") || rel.hasSuffix("/objects") || rel.contains("/logs/") {
+                return nil
+            }
+            if last == "index" {
+                return .workingTree
+            }
+            return .full
         }
         if rel == "HEAD"
             || rel == "packed-refs"
@@ -320,7 +352,6 @@ final class RepositoryWatcher: @unchecked Sendable {
             || rel.hasPrefix("rebase-merge")
             || rel.hasPrefix("rebase-apply")
             || rel.hasPrefix("worktrees")
-            || rel.hasPrefix("modules/")
             || rel == "modules"
             || rel == "logs/refs/stash" {
             return .full

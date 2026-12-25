@@ -10,13 +10,13 @@ final class TempRepo {
     let repo: GitRepository
     let git: GitRunner
 
-    init(initialFiles: [String: String] = ["a.txt": "one\n"]) async throws {
+    init(initialFiles: [String: String] = ["a.txt": "one\n"], objectFormat: String? = nil) async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("graph-tests-\(UUID().uuidString)")
         dir = root.appendingPathComponent("work")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         git = GitRunner(workingDirectory: dir)
         repo = GitRepository(url: dir)
-        try await git.run(["init", "-q", "-b", "main"])
+        try await git.run(["init", "-q", "-b", "main"] + (objectFormat.map { ["--object-format=\($0)"] } ?? []))
         try await git.run(["config", "user.name", "Tester"])
         try await git.run(["config", "user.email", "tester@example.com"])
         try await git.run(["config", "commit.gpgsign", "false"])
@@ -1175,6 +1175,261 @@ final class CommitFilesTests: XCTestCase {
         let files = try await XCTUnwrap(tasks.last).value
         XCTAssertEqual(files.map(\.path), ["a.txt"])
         XCTAssertNil(store.cachedCommitFiles(for: shas[shas.count / 2]), "skimmed commits should not start git")
+    }
+
+    func testSHA256RepoUnstageDoesNotDeleteTrackedFiles() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("graph-sha256-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let runner = GitRunner(workingDirectory: dir)
+        _ = try await runner.run(["init", "--object-format=sha256", "--initial-branch=main"])
+        _ = try await runner.run(["config", "user.name", "Tester"])
+        _ = try await runner.run(["config", "user.email", "tester@example.com"])
+        _ = try await runner.run(["config", "commit.gpgsign", "false"])
+
+        try "v1\n".write(to: dir.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+        let repo = GitRepository(url: dir)
+        try await repo.stage(["tracked.txt"])
+        try await repo.commit(message: "Initial SHA-256 commit")
+
+        let rawHead = try await repo.headSHA()
+        let head = try XCTUnwrap(rawHead)
+        XCTAssertEqual(head.count, 64)
+
+        try "v2\n".write(to: dir.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+        try await repo.stage(["tracked.txt"])
+        try await repo.unstage(["tracked.txt"])
+
+        let st = try await repo.status()
+        XCTAssertTrue(st.staged.isEmpty, "unstage in SHA-256 repo must not stage a deletion via git rm --cached")
+        XCTAssertEqual(st.unstaged.map(\.path), ["tracked.txt"])
+        XCTAssertEqual(st.unstaged.first?.status, .modified)
+    }
+
+    func testBranchSharingNameWithRootFileAndSlashRemoteAndOptionSafety() async throws {
+        let t = try await TempRepo(initialFiles: ["docs": "root file named docs\n"])
+        try await t.repo.createBranch("docs", checkout: false)
+        try await t.repo.checkout("docs")
+        let current = try await t.repo.currentBranch()
+        XCTAssertEqual(current, "docs")
+
+        let commits = try await t.repo.log(limit: 10, all: false, ref: "docs")
+        XCTAssertEqual(commits.count, 1)
+        let reflogEntries = try await t.repo.reflog(ref: "docs")
+        XCTAssertFalse(reflogEntries.isEmpty)
+
+        // Slash-containing remote name: refs, checkoutRemote, deleteRemoteBranch.
+        let bareURL = t.root.appendingPathComponent("slash-remote.git")
+        _ = try await GitRunner(workingDirectory: t.root).run(["init", "--bare", bareURL.path])
+        try await t.repo.addRemote(name: "upstream/team", url: bareURL.path)
+        try await t.repo.push(branch: "docs", remote: "upstream/team")
+
+        let allRefs = try await t.repo.refs()
+        let remoteRef = try XCTUnwrap(allRefs.first { $0.kind == .remoteBranch && $0.name == "upstream/team/docs" })
+        XCTAssertEqual(remoteRef.remoteName, "upstream/team")
+
+        try await t.repo.checkout("main")
+        try await t.repo.deleteBranch("docs", force: true)
+        try await t.repo.checkoutRemote("upstream/team/docs")
+        let checkedOut = try await t.repo.currentBranch()
+        XCTAssertEqual(checkedOut, "docs")
+        try await t.repo.deleteRemoteBranch("upstream/team/docs")
+
+        // Option-injection remote name: addRemote rejects leading '-', and even if present in .git/config,
+        // push treats it as a positional remote after `--` rather than executing `--receive-pack`.
+        let marker = t.root.appendingPathComponent("injected-marker")
+        let evilScript = t.root.appendingPathComponent("evil.sh")
+        try "#!/bin/sh\ntouch '\(marker.path)'\nexit 1\n".write(to: evilScript, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: evilScript.path)
+        let injectedName = "--receive-pack=\(evilScript.path)"
+        do {
+            try await t.repo.addRemote(name: injectedName, url: bareURL.path)
+            XCTFail("Expected addRemote to reject remote name starting with '-'")
+        } catch {}
+        let configURL = t.dir.appendingPathComponent(".git/config")
+        let existingConfig = try String(contentsOf: configURL, encoding: .utf8)
+        let poisonedConfig = existingConfig + "\n[remote \"\(injectedName)\"]\n\turl = \(bareURL.path)\n"
+        try poisonedConfig.write(to: configURL, atomically: true, encoding: .utf8)
+        _ = try? await t.repo.push(branch: "main", remote: injectedName)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    func testUndoLastCommitRefusesMergeAndHandlesRootCommit() async throws {
+        let rootRepo = try await TempRepo(initialFiles: ["first.txt": "hello\n"])
+        let msg = try await rootRepo.repo.undoLastCommit()
+        XCTAssertEqual(msg, "initial")
+        let headAfterRootUndo = try await rootRepo.repo.headSHA()
+        XCTAssertNil(headAfterRootUndo)
+        let rootStatus = try await rootRepo.repo.status()
+        XCTAssertEqual(rootStatus.staged.map(\.path), ["first.txt"])
+
+        // Merge commit must be refused by undoLastCommit.
+        let m = try await TempRepo(initialFiles: ["a.txt": "base\n"])
+        try await m.repo.createBranch("side", checkout: true)
+        try m.write("side.txt", "side\n"); try await m.commitAll("side commit")
+        try await m.repo.checkout("main")
+        try m.write("main.txt", "main\n"); try await m.commitAll("main commit")
+        try await m.repo.merge("side", noFastForward: true)
+
+        do {
+            _ = try await m.repo.undoLastCommit()
+            XCTFail("Expected merge commit to be refused by undoLastCommit")
+        } catch let err as GitError {
+            XCTAssertTrue(err.stderr.contains("merge commit"))
+        }
+    }
+
+    func testCheckoutAndResetRejectDashOptionsWhileSupportingOrdinaryRefs() async throws {
+        let t = try await TempRepo(initialFiles: ["docs": "file content\n"])
+        let rawFirst = try await t.repo.headSHA()
+        let firstSHA = try XCTUnwrap(rawFirst)
+
+        try await t.repo.createBranch("docs", from: firstSHA, checkout: true)
+        try t.write("docs", "branch content\n")
+        try await t.commitAll("edit docs on docs branch")
+        let rawSecond = try await t.repo.headSHA()
+        let secondSHA = try XCTUnwrap(rawSecond)
+
+        // Ordinary checkout (including branch sharing name with a file) and reset work without `--end-of-options`.
+        try await t.repo.checkout("main")
+        let branchOnMain = try await t.repo.currentBranch()
+        XCTAssertEqual(branchOnMain, "main")
+
+        try await t.repo.checkout("docs")
+        let branchOnDocs = try await t.repo.currentBranch()
+        XCTAssertEqual(branchOnDocs, "docs")
+
+        try await t.repo.checkoutDetached(firstSHA)
+        let detachedHead = try await t.repo.headSHA()
+        XCTAssertEqual(detachedHead, firstSHA)
+
+        try await t.repo.checkout("docs")
+        try await t.repo.reset(to: firstSHA, mode: "--hard")
+        let resetHead = try await t.repo.headSHA()
+        XCTAssertEqual(resetHead, firstSHA)
+        try await t.repo.reset(to: secondSHA, mode: "--hard")
+        let restoredHead = try await t.repo.headSHA()
+        XCTAssertEqual(restoredHead, secondSHA)
+
+        // Dash-prefixed non-revision strings must be rejected rather than parsed as CLI flags.
+        do {
+            try await t.repo.checkout("--orphan")
+            XCTFail("Expected checkout to reject dash-prefixed option")
+        } catch is GitError {}
+
+        do {
+            try await t.repo.reset(to: "--hard", mode: "--mixed")
+            XCTFail("Expected reset to reject dash-prefixed option")
+        } catch is GitError {}
+
+        do {
+            try await t.repo.createBranch("--evil", checkout: true)
+            XCTFail("Expected createBranch to reject dash-prefixed branch name")
+        } catch is GitError {}
+    }
+
+    func testOverlappingRemoteFetchMappingsBlockAmbiguousDeleteAndAllowUniqueMatch() async throws {
+        // Pure resolution test: overlapping `origin` and `origin/team` both matching `origin/team/topic`.
+        let overlapping = [
+            GitRepository.RemoteFetchMapping(remote: "origin", refspec: "+refs/heads/*:refs/remotes/origin/*"),
+            GitRepository.RemoteFetchMapping(remote: "origin/team", refspec: "+refs/heads/*:refs/remotes/origin/team/*"),
+        ]
+        XCTAssertThrowsError(try GitRepository.resolveRemoteBranchDeletion("origin/team/topic", fetchMappings: overlapping)) { err in
+            guard let gitErr = err as? GitError else { return XCTFail("Expected GitError") }
+            XCTAssertTrue(gitErr.stderr.contains("ambiguous"))
+        }
+        XCTAssertThrowsError(try GitRepository.groupRemoteDeletions(["origin/team/topic"], fetchMappings: overlapping))
+
+        // Narrow fetch mapping on `origin/team` that does NOT map `origin/team/topic` leaves a unique match on `origin`.
+        let disambiguated = [
+            GitRepository.RemoteFetchMapping(remote: "origin", refspec: "+refs/heads/*:refs/remotes/origin/*"),
+            GitRepository.RemoteFetchMapping(remote: "origin/team", refspec: "+refs/heads/release/*:refs/remotes/origin/team/release/*"),
+        ]
+        let unique = try GitRepository.resolveRemoteBranchDeletion("origin/team/topic", fetchMappings: disambiguated)
+        XCTAssertEqual(unique.remote, "origin")
+        XCTAssertEqual(unique.branch, "team/topic")
+
+        // Disambiguated `remotes/` short ref prefix and negative refspec exclusion (`^refs/heads/topic`).
+        let negativeExcluded = [
+            GitRepository.RemoteFetchMapping(remote: "origin", refspec: "+refs/heads/*:refs/remotes/origin/*"),
+            GitRepository.RemoteFetchMapping(remote: "origin/team", refspec: "+refs/heads/*:refs/remotes/origin/team/*"),
+            GitRepository.RemoteFetchMapping(remote: "origin/team", refspec: "^refs/heads/topic"),
+        ]
+        let viaDisambiguatedPrefix = try GitRepository.resolveRemoteBranchDeletion("remotes/origin/team/topic", fetchMappings: negativeExcluded)
+        XCTAssertEqual(viaDisambiguatedPrefix.remote, "origin")
+        XCTAssertEqual(viaDisambiguatedPrefix.branch, "team/topic")
+
+        // End-to-end test with an existing config defining both `origin` and `origin/team`.
+        let t = try await TempRepo(initialFiles: ["a.txt": "base\n"])
+        let originBare = t.root.appendingPathComponent("origin.git")
+        let teamBare = t.root.appendingPathComponent("team.git")
+        try FileManager.default.createDirectory(at: originBare, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: teamBare, withIntermediateDirectories: true)
+        _ = try await GitRunner(workingDirectory: originBare).run(["init", "--bare", "-q"])
+        _ = try await GitRunner(workingDirectory: teamBare).run(["init", "--bare", "-q"])
+        try await t.g("remote", "add", "origin", originBare.path)
+        // Configure overlapping `origin/team` directly in `.git/config` (existing config case).
+        try await t.g("config", "remote.origin/team.url", teamBare.path)
+        try await t.g("config", "remote.origin/team.fetch", "+refs/heads/*:refs/remotes/origin/team/*")
+        try await t.g("push", "origin", "main")
+        try await t.g("push", "origin/team", "main")
+
+        try await t.repo.createBranch("team/topic", checkout: true)
+        try t.write("a.txt", "origin team/topic\n"); try await t.commitAll("team/topic on origin")
+        try await t.g("push", "origin", "team/topic")
+
+        try await t.repo.createBranch("topic", checkout: true)
+        try t.write("a.txt", "team remote topic\n"); try await t.commitAll("topic on origin/team")
+        try await t.g("push", "origin/team", "topic")
+
+        try await t.g("fetch", "origin")
+        try await t.g("fetch", "origin/team")
+
+        // Single delete must refuse to guess between `origin -> refs/heads/team/topic` and `origin/team -> refs/heads/topic`.
+        do {
+            try await t.repo.deleteRemoteBranch("origin/team/topic")
+            XCTFail("Expected ambiguous remote deletion to fail")
+        } catch let err as GitError {
+            XCTAssertTrue(err.stderr.contains("ambiguous"))
+        }
+
+        // Batch delete must also fail cleanly without deleting from either remote.
+        do {
+            try await t.repo.deleteRemoteBranches(["origin/team/topic"])
+            XCTFail("Expected ambiguous batch remote deletion to fail")
+        } catch let err as GitError {
+            XCTAssertTrue(err.stderr.contains("ambiguous"))
+        }
+
+        // Verify neither remote lost its branch.
+        let originHeads = try await GitRunner(workingDirectory: originBare).run(["for-each-ref", "--format=%(refname)", "refs/heads"])
+        let teamHeads = try await GitRunner(workingDirectory: teamBare).run(["for-each-ref", "--format=%(refname)", "refs/heads"])
+        XCTAssertTrue(originHeads.contains("refs/heads/team/topic"))
+        XCTAssertTrue(teamHeads.contains("refs/heads/topic"))
+    }
+
+    func testDiscardHandlesStagedAddedAndRenamedFilesWithExistingHead() async throws {
+        let t = try await TempRepo(initialFiles: ["a.txt": "original a\n", "b.txt": "original b\n"])
+        try t.write("a.txt", "modified a\n")
+        try t.write("new.txt", "brand new\n")
+        try await t.repo.stage(["a.txt", "new.txt"])
+        try await t.g("mv", "b.txt", "b_renamed.txt")
+
+        let before = try await t.repo.status()
+        XCTAssertEqual(before.staged.count, 3)
+
+        try await t.repo.discard(before.staged)
+
+        let after = try await t.repo.status()
+        XCTAssertTrue(after.staged.isEmpty)
+        XCTAssertTrue(after.unstaged.isEmpty)
+
+        let fm = FileManager.default
+        XCTAssertFalse(fm.fileExists(atPath: t.dir.appendingPathComponent("new.txt").path))
+        XCTAssertFalse(fm.fileExists(atPath: t.dir.appendingPathComponent("b_renamed.txt").path))
+        XCTAssertEqual(try String(contentsOf: t.dir.appendingPathComponent("a.txt"), encoding: .utf8), "original a\n")
+        XCTAssertEqual(try String(contentsOf: t.dir.appendingPathComponent("b.txt"), encoding: .utf8), "original b\n")
     }
 }
 

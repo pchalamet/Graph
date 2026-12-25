@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
+    static let frameAutosaveName = "GraphSettingsWindow"
 
     private(set) var window: NSWindow?
 
@@ -28,7 +29,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let window = self.window ?? makeWindow()
         self.window = window
 
-        if !window.isVisible {
+        if !window.isVisible,
+           UserDefaults.standard.string(forKey: "NSWindow Frame \(Self.frameAutosaveName)") == nil {
             window.center()
         }
         window.makeKeyAndOrderFront(nil)
@@ -57,9 +59,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         created.titlebarAppearsTransparent = true
         created.collectionBehavior = [.managed, .participatesInCycle, .fullScreenAuxiliary]
         created.contentMinSize = Sizing.settingsMinSize
+        created.setFrameAutosaveName(Self.frameAutosaveName)
 
         let rootView = SettingsRootView()
-            .escapeToClose { [weak created] in created?.performClose(nil) }
+            .escapeToClose { [weak created] in
+                guard let created, created.attachedSheet == nil else { return }
+                created.performClose(nil)
+            }
         created.contentView = NSHostingView(rootView: rootView)
         return created
     }

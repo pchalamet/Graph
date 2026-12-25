@@ -109,10 +109,10 @@ struct HistorySearchQuery: Equatable, Hashable, Sendable {
         return !trimmedAuthor.isEmpty || !trimmedPath.isEmpty || sinceDate != nil || untilDate != nil
     }
 
-    /// True when `trimmedText` could be a hex commit SHA (4..40 hex characters).
+    /// True when `trimmedText` could be a hex commit SHA (4..64 hex characters for SHA-1 or SHA-256).
     var looksLikeCommitSHA: Bool {
         let s = trimmedText
-        guard s.count >= 4 && s.count <= 40 else { return false }
+        guard s.count >= 4 && s.count <= 64 else { return false }
         return s.unicodeScalars.allSatisfy { scalar in
             (scalar >= "0" && scalar <= "9")
                 || (scalar >= "a" && scalar <= "f")
@@ -126,6 +126,7 @@ struct HistorySearchQuery: Equatable, Hashable, Sendable {
     func gitLogArguments(
         ref: String?,
         includeRemotes: Bool,
+        includeHead: Bool = true,
         quickOverrideFlag: String? = nil
     ) -> [String] {
         var args = [
@@ -133,11 +134,8 @@ struct HistorySearchQuery: Equatable, Hashable, Sendable {
             "--format=%H\u{1f}%P\u{1f}%an\u{1f}%ae\u{1f}%at\u{1f}%s\u{1f}%b\u{1e}",
         ]
 
-        if let ref {
-            args.append(ref)
-        } else {
+        if ref == nil {
             args += includeRemotes ? ["--branches", "--tags", "--remotes"] : ["--branches", "--tags"]
-            args.append("HEAD")
         }
 
         if !caseSensitive {
@@ -163,7 +161,7 @@ struct HistorySearchQuery: Equatable, Hashable, Sendable {
             case .content:
                 args += ["-S", queryText]
             case .regex:
-                args += ["-G", queryText]
+                args += ["-E", "-G", queryText]
             case .author:
                 args.append("--fixed-strings")
                 args.append("--author=\(queryText)")
@@ -173,10 +171,14 @@ struct HistorySearchQuery: Equatable, Hashable, Sendable {
         }
 
         if !trimmedAuthor.isEmpty, mode != .author {
-            if mode != .regex && !args.contains("--fixed-strings") {
-                args.append("--fixed-strings")
+            if mode == .regex {
+                args.append("--author=\(NSRegularExpression.escapedPattern(for: trimmedAuthor))")
+            } else {
+                if !args.contains("--fixed-strings") {
+                    args.append("--fixed-strings")
+                }
+                args.append("--author=\(trimmedAuthor)")
             }
-            args.append("--author=\(trimmedAuthor)")
         }
 
         if let sinceDate {
@@ -201,8 +203,15 @@ struct HistorySearchQuery: Equatable, Hashable, Sendable {
             args.append("--follow")
         }
 
+        args.append("--end-of-options")
+        if let ref {
+            args.append(ref)
+        } else if includeHead {
+            args.append("HEAD")
+        }
+
+        args.append("--")
         if !uniquePaths.isEmpty {
-            args.append("--")
             args.append(contentsOf: uniquePaths)
         }
 

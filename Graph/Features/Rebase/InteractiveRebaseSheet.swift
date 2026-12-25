@@ -283,9 +283,8 @@ struct InteractiveRebaseSheet: View {
                         entries[idx].action = .reword
                         summaryFocused = true
                     }
-                    .buttonStyle(.borderless)
-                    .appFont(.micro)
-                    .foregroundStyle(Palette.accent)
+                    .glassButtonStyle()
+                    .controlSize(.small)
                     .pointingHandCursor()
                 } else {
                     Text("\(summaryDraft.count)")
@@ -444,7 +443,7 @@ private struct RebaseEntryRow: View {
         case .pick: Palette.accent
         case .reword: Palette.modification
         case .squash: Palette.addition
-        case .fixup: Color.teal
+        case .fixup: Palette.rebaseFixup
         case .drop: Palette.deletion
         }
     }
@@ -515,11 +514,15 @@ private struct RebaseEntryRow: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(!canMoveUp)
+                    .help("Move commit earlier")
+                    .accessibilityLabel("Move commit up")
                     Button(action: onMoveDown) {
                         Image(systemName: "chevron.down").appFont(.micro)
                     }
                     .buttonStyle(.borderless)
                     .disabled(!canMoveDown)
+                    .help("Move commit later")
+                    .accessibilityLabel("Move commit down")
                 }
             }
         }

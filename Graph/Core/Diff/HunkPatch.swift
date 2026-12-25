@@ -179,25 +179,27 @@ enum HunkPatch {
             idx += marker != nil ? 2 : 1
         }
 
-        var body: [String] = []
-        body.reserveCapacity(hunk.lines.count)
+        struct EmittedLine {
+            let text: String
+            let noNewline: String?
+        }
+
+        var emitted: [EmittedLine] = []
+        emitted.reserveCapacity(hunk.lines.count)
         var oc = 0, nc = 0
         var selectedChangeCount = 0
 
         func emitContext(_ text: String, noNewline: String?) {
             oc += 1; nc += 1
-            body.append(text)
-            if let noNewline { body.append(noNewline) }
+            emitted.append(EmittedLine(text: text, noNewline: noNewline))
         }
         func emitDelete(_ text: String, noNewline: String?) {
             oc += 1; selectedChangeCount += 1
-            body.append(text)
-            if let noNewline { body.append(noNewline) }
+            emitted.append(EmittedLine(text: text, noNewline: noNewline))
         }
         func emitAdd(_ text: String, noNewline: String?) {
             nc += 1; selectedChangeCount += 1
-            body.append(text)
-            if let noNewline { body.append(noNewline) }
+            emitted.append(EmittedLine(text: text, noNewline: noNewline))
         }
 
         var pos = 0
@@ -248,6 +250,42 @@ enum HunkPatch {
 
         guard selectedChangeCount > 0 else { return nil }
 
+        var body: [String] = []
+        body.reserveCapacity(emitted.count + 4)
+        for (idx, item) in emitted.enumerated() {
+            guard let noNewline = item.noNewline else {
+                body.append(item.text)
+                continue
+            }
+            let kind = item.text.first
+            let hasLaterOld = emitted[(idx + 1)...].contains { $0.text.first == "-" || $0.text.first == " " }
+            let hasLaterNew = emitted[(idx + 1)...].contains { $0.text.first == "+" || $0.text.first == " " }
+            switch kind {
+            case "-":
+                body.append(item.text)
+                if !hasLaterOld { body.append(noNewline) }
+            case "+":
+                body.append(item.text)
+                if !hasLaterNew { body.append(noNewline) }
+            default:
+                let content = String(item.text.dropFirst())
+                if !reverse && hasLaterNew && !hasLaterOld {
+                    // Old side ended at this line without a newline, while new side continues with added lines:
+                    // rewrite the context line as `-content` (no newline) + `+content` (with newline); oc/nc stay 1/1.
+                    body.append("-" + content)
+                    body.append(noNewline)
+                    body.append("+" + content)
+                } else if reverse && hasLaterOld && !hasLaterNew {
+                    body.append("-" + content)
+                    body.append("+" + content)
+                    body.append(noNewline)
+                } else {
+                    body.append(item.text)
+                    if !hasLaterOld && !hasLaterNew { body.append(noNewline) }
+                }
+            }
+        }
+
         let os: Int, ns: Int
         if reverse {
             ns = hunk.newStart
@@ -266,20 +304,33 @@ enum HunkPatch {
 
     /// Keeps `git apply` valid when partially unstaging a newly-added file or partially staging a deleted file.
     private static func adjustedHeaderForPartialPatch(_ header: [String], oldCount: Int, newCount: Int, reverse: Bool) -> [String] {
+        func extractSidePath(_ line: String, marker: String, prefix: String) -> (path: String, quoted: Bool)? {
+            guard line.hasPrefix(marker + " ") else { return nil }
+            let rest = String(line.dropFirst(marker.count + 1))
+            if rest.hasPrefix(prefix) {
+                return (String(rest.dropFirst(prefix.count)), false)
+            }
+            if rest.hasPrefix("\"" + prefix), rest.hasSuffix("\"") {
+                let inner = String(rest.dropFirst(1 + prefix.count).dropLast())
+                return (inner, true)
+            }
+            return nil
+        }
+
         var out = header
         if reverse && oldCount > 0,
-           let plusLine = out.first(where: { $0.hasPrefix("+++ b/") }),
+           let plusInfo = out.lazy.compactMap({ extractSidePath($0, marker: "+++", prefix: "b/") }).first,
            out.contains("--- /dev/null") {
-            let path = String(plusLine.dropFirst("+++ b/".count))
             out.removeAll { $0.hasPrefix("new file mode ") }
-            out = out.map { $0 == "--- /dev/null" ? "--- a/\(path)" : $0 }
+            let replacement = plusInfo.quoted ? "--- \"a/\(plusInfo.path)\"" : "--- a/\(plusInfo.path)"
+            out = out.map { $0 == "--- /dev/null" ? replacement : $0 }
         }
         if !reverse && newCount > 0,
-           let minusLine = out.first(where: { $0.hasPrefix("--- a/") }),
+           let minusInfo = out.lazy.compactMap({ extractSidePath($0, marker: "---", prefix: "a/") }).first,
            out.contains("+++ /dev/null") {
-            let path = String(minusLine.dropFirst("--- a/".count))
             out.removeAll { $0.hasPrefix("deleted file mode ") }
-            out = out.map { $0 == "+++ /dev/null" ? "+++ b/\(path)" : $0 }
+            let replacement = minusInfo.quoted ? "+++ \"b/\(minusInfo.path)\"" : "+++ b/\(minusInfo.path)"
+            out = out.map { $0 == "+++ /dev/null" ? replacement : $0 }
         }
         return out
     }

@@ -156,4 +156,19 @@ final class AppearancePreferencesTests: XCTestCase {
         XCTAssertTrue(store.snapshot.isDefault)
         XCTAssertEqual(AppearanceSettings.load(defaults), .default)
     }
+
+    func testCachedDateFormatsAndCompactRelativeDates() {
+        let ref = Date(timeIntervalSince1970: 1_758_639_300)
+        XCTAssertFalse(ref.shortGraphDate.isEmpty)
+        XCTAssertFalse(ref.graphDateTime.isEmpty)
+        XCTAssertTrue(ref.longGraphDate.contains("at"))
+
+        XCTAssertEqual(ref.compactRelativeDate(relativeTo: ref.addingTimeInterval(15)), "now")
+        XCTAssertEqual(ref.compactRelativeDate(relativeTo: ref.addingTimeInterval(5 * 60)), "5m")
+        XCTAssertEqual(ref.compactRelativeDate(relativeTo: ref.addingTimeInterval(3 * 3600)), "3h")
+        XCTAssertEqual(ref.compactRelativeDate(relativeTo: ref.addingTimeInterval(4 * 86_400)), "4d")
+        XCTAssertEqual(ref.compactRelativeDate(relativeTo: ref.addingTimeInterval(21 * 86_400)), "3w")
+        XCTAssertEqual(ref.compactRelativeDate(relativeTo: ref.addingTimeInterval(95 * 86_400)), "3mo")
+        XCTAssertEqual(ref.compactRelativeDate(relativeTo: ref.addingTimeInterval(400 * 86_400)), "1y")
+    }
 }

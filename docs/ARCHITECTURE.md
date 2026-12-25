@@ -20,6 +20,8 @@ Graph/
     Changes/      Working copy, staging, commit composer, stash detail
     Diff/         Diff viewer, diff window, file history panel
     Merge/        Three-way conflict resolver
+    MergePreview/ Read-only committed merge preview and validated handoff to Merge
+    MergeReview/  Remerge patches and worktree-local AUTO_MERGE review
     Settings/     Settings window, one file per pane
     DesignSystem/ Living catalogue (Debug only)
   Core/           No UI. Git, Diff, Merge, Graph layout, AI, Avatars, third-party notices, Settings, Models, Formatting
@@ -52,9 +54,9 @@ App  →  Features  →  Components  →  DesignSystem
 
 The Debug-only catalogue (`Features/DesignSystem`) is the one exception to the feature-isolation rule: it renders `RefBadgeView` (History) and `ToastView` (Repository) to show them. Do not take it as precedent.
 
-`Core/` has no UI imports today (verified: every file imports only Foundation), which is what
-keeps it unit-testable without a host app. Keep it that way. If two features need the same view,
-promote it to `Components/`; if they need the same logic, promote it to `Core/`.
+Git execution, parsing, merge inspection and graph layout in `Core/` use Foundation and non-UI
+system libraries such as CryptoKit. Keep this logic independent of views and UI frameworks. If two
+features need the same view, promote it to `Components/`; if they need the same logic, promote it to `Core/`.
 
 ## State
 
@@ -181,6 +183,22 @@ production repository.
 `GraphApp` declares the tabbed Workspace window, Diff and Compare windows, and in Debug the Design
 System window. `SettingsWindowController` owns the Settings window. Menu commands live in `App/`
 and reach the active repository through `focusedSceneValue(\.repositoryStore)`.
+
+### Git inspection sheets
+
+Merge Preview and Merge Review are sheets owned by the `RepositoryStore` that opened them. Their feature-local observable models cancel tasks on close and use generation checks before publishing preview, blob or render results. Applying a preview calls that same store; it never looks up the currently active tab.
+
+`GitRunner.runResult` returns status and separate stdout/stderr bytes. New inspections use bounded output (32 MiB by default), cancellation and timeouts; overflow fails the whole result instead of passing truncated bytes to a parser. Existing `run`/`runData` callers retain their success/throw and unrestricted-output contracts. Capabilities are cached and concurrent probes coalesced by the actual executable's resolved path, size and modification time.
+
+`Core/Merge/MergeTreeParser` consumes NUL records from `merge-tree --write-tree -z --messages`. Status determines conflicts, including conflicts without stage entries. `GitObjectID` supports SHA-1 and SHA-256; `GitPath` preserves raw path bytes separately from display text. The preview resolves committed tips, fingerprints configuration and attributes, lets Git choose merge bases, and reads result-tree/stage objects lazily. Inspection sets `GIT_NO_LAZY_FETCH`; partial clones on older Git are rejected before object reads.
+
+Apply requires a clean current branch, coordinates pending staging through `performIndexUpdate`, recomputes the preview, and revalidates its inputs and merge intent. It then runs normal `git merge` with the pinned source OID, preserving hooks and existing conflict recovery. Git remains authoritative if another process changes the repository between validation and execution. A preview may create unreachable Git objects, but does not write HEAD, refs, index, operation markers or working files.
+
+`DiffRevision.tree` / `.blob` and `DiffSource.snapshots` represent object snapshots explicitly; tree IDs are never treated as commit IDs. The existing Diff window disables history, blame and write actions for these sources. Large snapshot diffs use Git over bounded, owned temporary bytes and remove that directory afterward; they never fall back to a working file or an unbounded in-process diff on Git failure.
+
+`InspectionDocument` is a Foundation presentation value. `Components/SnapshotCodeView` and `SnapshotFileListView` recycle AppKit cells and share the existing `CanvasText` helpers. Preview alignment uses the Core diff engine below a file-size threshold; larger files show numbered snapshots with an explicit notice. Rendered rows and long lines are capped, while complete source/output copy and raw patch export remain available. These components have no dependency on `DiffViewModel` or `MergeResolverModel`.
+
+Merge Review validates exactly two parents before `show --remerge-diff`. Its conservative adapter retains the original bytes and falls back to the complete raw patch for unknown metadata, quoted paths, malformed hunks or non-UTF-8 bytes. AUTO_MERGE is resolved through the current worktree, checked again after reading, and expires when the operation ends. Neither review source has stage, discard or resolve controls. Remerge output describes current Git machinery, not a historical recording of the user's edits.
 
 ## Releases and updates
 

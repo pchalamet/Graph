@@ -48,6 +48,15 @@ enum Sizing {
     static let repositoryMin = CGSize(width: 780, height: 480)
     static let repositoryLoading = CGSize(width: 600, height: 400)
     static let diffWindowMin = CGSize(width: 640, height: 420)
+    static let inspectionSize = CGSize(width: 1180, height: 720)
+    static let inspectionMin = CGSize(width: 820, height: 500)
+    static let inspectionColumnMin: CGFloat = 160
+    static let inspectionGutter: CGFloat = 46
+    static let inspectionSidebar: CGFloat = 250
+    static let inspectionFindWidth: CGFloat = 190
+    static let inspectionFileRowHeight: CGFloat = 36
+    static let inspectionHeaderHeight: CGFloat = 28
+    static let mergeTopologySize = CGSize(width: 180, height: 52)
 
     // Sidebar
     static let sidebarWidth = (min: CGFloat(220), ideal: CGFloat(250), max: CGFloat(340))

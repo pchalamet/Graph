@@ -207,12 +207,25 @@ struct InteractiveRebasePlan: Equatable, Sendable {
 
     /// Builds a fully non-interactive `git-rebase-todo` plus commit-message files.
     ///
-    /// Uses `pick`/`fixup`/`drop` together with `exec git commit --amend -F '<file>'` for any `reword`
-    /// or `squash` message update. With `GIT_EDITOR=true`, Git never blocks waiting for a terminal editor,
-    /// even when conflicts pause the rebase and are continued later.
-    func buildTodoAndMessages(messageDirectory: URL) -> (todo: String, messageFiles: [(url: URL, content: String)]) {
+    /// Uses `pick`/`fixup`/`drop` together with guarded `exec` steps for any `reword` or `squash` message update.
+    /// Recording `HEAD` before each `pick`/`fixup` ensures that if a step conflicts and the user chooses `Skip`
+    /// (`git rebase --skip`), the skipped commit's message never overwrites `onto` or an earlier commit.
+    func buildTodoAndMessages(messageDirectory: URL, gitExecutable: String = GitRunner.gitPath) -> (todo: String, messageFiles: [(url: URL, content: String)]) {
+        let quotedGit = Self.shellQuote(gitExecutable)
         var lines: [String] = []
         var files: [(URL, String)] = []
+        var headCheckIndex = 0
+
+        func headMarkerPath() -> String {
+            defer { headCheckIndex += 1 }
+            return Self.shellQuote(messageDirectory.appendingPathComponent(String(format: "head-%03d.txt", headCheckIndex)).path)
+        }
+
+        func addMessageFile(_ content: String) -> String {
+            let fileURL = messageDirectory.appendingPathComponent(String(format: "msg-%03d.txt", files.count))
+            files.append((fileURL, content))
+            return Self.shellQuote(fileURL.path)
+        }
 
         var i = 0
         while i < entries.count {
@@ -224,9 +237,19 @@ struct InteractiveRebasePlan: Equatable, Sendable {
             }
 
             // Head of a kept commit group (`pick` or `reword`).
-            lines.append("pick \(entry.id)")
-            var needsAmend = (entry.action == .reword)
-            var messageParts = [entry.effectiveMessage]
+            let customPickHeadEdit = entry.action == .pick
+                && entry.editedMessage?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            let headNeedsAmend = (entry.action == .reword) || customPickHeadEdit
+
+            if headNeedsAmend {
+                let marker = headMarkerPath()
+                let msgFile = addMessageFile(entry.effectiveMessage + "\n")
+                lines.append("exec \(quotedGit) rev-parse HEAD > \(marker)")
+                lines.append("pick \(entry.id)")
+                lines.append("exec if test \"$(\(quotedGit) rev-parse HEAD)\" != \"$(cat \(marker))\"; then \(quotedGit) commit --amend --allow-empty --no-verify -F \(msgFile); fi")
+            } else {
+                lines.append("pick \(entry.id)")
+            }
 
             var j = i + 1
             while j < entries.count {
@@ -238,20 +261,20 @@ struct InteractiveRebasePlan: Equatable, Sendable {
                     lines.append("fixup \(next.id)")
                     j += 1
                 } else if next.action == .squash {
-                    lines.append("fixup \(next.id)")
-                    needsAmend = true
-                    messageParts.append(next.effectiveMessage)
+                    if customPickHeadEdit {
+                        // The group leader already carries an explicit combined message override.
+                        lines.append("fixup \(next.id)")
+                    } else {
+                        let marker = headMarkerPath()
+                        let msgFile = addMessageFile(next.effectiveMessage + "\n")
+                        lines.append("exec \(quotedGit) rev-parse HEAD > \(marker)")
+                        lines.append("fixup \(next.id)")
+                        lines.append("exec if test \"$(\(quotedGit) rev-parse HEAD)\" != \"$(cat \(marker))\"; then { printf '%s\\n\\n' \"$(\(quotedGit) log -1 --format=%B HEAD)\"; cat \(msgFile); } | \(quotedGit) commit --amend --allow-empty --no-verify -F -; fi")
+                    }
                     j += 1
                 } else {
                     break
                 }
-            }
-
-            if needsAmend {
-                let finalMessage = messageParts.joined(separator: "\n\n") + "\n"
-                let fileURL = messageDirectory.appendingPathComponent(String(format: "msg-%03d.txt", files.count))
-                files.append((fileURL, finalMessage))
-                lines.append("exec git commit --amend --no-verify -F \(Self.shellQuote(fileURL.path))")
             }
 
             i = j

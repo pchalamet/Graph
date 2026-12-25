@@ -148,5 +148,19 @@ final class HistorySearchTests: XCTestCase {
         let shaPrefix = String(head.prefix(7))
         let quickSHAResults = try await repo.searchLog(HistorySearchQuery(text: shaPrefix, mode: .quick, fullHistoryInQuickMode: true))
         XCTAssertEqual(quickSHAResults.first?.id, head)
+
+        // 8. Regex mode with literal metacharacters in authorFilter & 64-char SHA-256 detection
+        try "func render() { let retry_99 = 99 }\n".write(to: uiDir.appendingPathComponent("Screen.swift"), atomically: true, encoding: .utf8)
+        try git(["add", "."], in: dir)
+        try git(["commit", "-q", "-m", "ui: update retry"], in: dir,
+                authorName: "Bob (Frontend)", authorEmail: "bob@example.com")
+        let regexAuthor = try await repo.searchLog(HistorySearchQuery(text: "retry_[0-9]+", mode: .regex, authorFilter: "Bob (Frontend)"))
+        XCTAssertEqual(regexAuthor.map(\.subject), ["ui: update retry"])
+        XCTAssertTrue(HistorySearchQuery(text: String(repeating: "a", count: 64)).looksLikeCommitSHA)
+
+        // 9. Orphan (unborn HEAD) branch still searches existing branches without failing
+        try git(["checkout", "--orphan", "unborn-branch"], in: dir)
+        let orphanSearch = try await repo.searchLog(HistorySearchQuery(text: "dashboard", mode: .message))
+        XCTAssertEqual(orphanSearch.map(\.subject), ["ui: add dashboard screen"])
     }
 }

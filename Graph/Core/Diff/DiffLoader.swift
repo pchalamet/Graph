@@ -5,6 +5,8 @@ enum DiffRevision: Hashable, Sendable, Codable {
     case workingTree
     case index
     case commit(String)
+    case tree(String)
+    case blob(String)
     case empty
 
     var label: String {
@@ -12,13 +14,15 @@ enum DiffRevision: Hashable, Sendable, Codable {
         case .workingTree: "Working Copy"
         case .index: "Index"
         case .commit(let sha): String(sha.prefix(8))
+        case .tree(let oid): "Tree \(oid.prefix(8))"
+        case .blob(let oid): "Blob \(oid.prefix(8))"
         case .empty: "Empty"
         }
     }
     var commitID: String? { if case .commit(let s) = self { return s } else { return nil } }
 }
 
-struct DiffSide: Hashable, Sendable {
+struct DiffSide: Hashable, Sendable, Codable {
     var revision: DiffRevision
     var path: String
     var fileName: String { (path as NSString).lastPathComponent }
@@ -55,6 +59,8 @@ enum DiffLoader {
             return await previousSides(of: sha, path: p, repo: repo)
         case .compare(let a, let b, let p, let oldPath):
             return (DiffSide(revision: revision(a), path: oldPath ?? p), DiffSide(revision: revision(b), path: p))
+        case .snapshots(let a, let b):
+            return (a, b)
         }
     }
 
@@ -108,6 +114,13 @@ enum DiffLoader {
             return try await repo.fileBlob(path: side.path, revision: ":", maxBytes: maxBytes)
         case .commit(let sha):
             return try await repo.fileBlob(path: side.path, revision: sha, maxBytes: maxBytes)
+        case .tree(let oid):
+            guard let tree = GitObjectID(oid) else { throw GitInspectionError.invalidOutput("tree object") }
+            let entry = try await repo.snapshotTree(tree, path: GitPath(side.path)).first
+            return try await repo.snapshotBlob(entry?.object, mode: entry?.mode ?? "000000", maxBytes: maxBytes)
+        case .blob(let oid):
+            guard let object = GitObjectID(oid) else { throw GitInspectionError.invalidOutput("blob object") }
+            return try await repo.snapshotBlob(object, maxBytes: maxBytes)
         }
     }
 
@@ -167,10 +180,20 @@ enum DiffLoader {
 
             var oldLines = old, newLines = new
             var ops: [DiffOp]
-            if old.count + new.count > largeFileLineLimit,
-               let source = gitSource(a: a, b: b),
-               let text = try? await repo.diff(source, context: 100_000_000, ignoreWhitespace: ignoreWhitespace),
-               let file = DiffParser.parse(text).first, !file.isBinary, !file.hunks.isEmpty {
+            var largePatch: UnifiedDiffFile?
+            if old.count + new.count > largeFileLineLimit, let source = gitSource(a: a, b: b) {
+                do {
+                    let text = try await repo.diff(source, context: 100_000_000, ignoreWhitespace: ignoreWhitespace)
+                    largePatch = DiffParser.parse(text).first
+                    if source.isObjectSnapshot, !text.isEmpty, largePatch?.hunks.isEmpty != false {
+                        throw GitInspectionError.invalidOutput("large snapshot diff")
+                    }
+                } catch {
+                    // Snapshot inspection must not silently switch to an unbounded in-process diff.
+                    if source.isObjectSnapshot { throw error }
+                }
+            }
+            if let file = largePatch, !file.isBinary, !file.hunks.isEmpty {
                 let script = DiffParser.editScript(from: file)
                 oldLines = script.old.map { expandTabs($0, tabWidth: tabWidth) }
                 newLines = script.new.map { expandTabs($0, tabWidth: tabWidth) }
@@ -259,15 +282,23 @@ enum DiffLoader {
         return s.replacingOccurrences(of: "\t", with: String(repeating: " ", count: max(1, tabWidth)))
     }
 
-    /// Expresses a pair of sides as a git `DiffSource` when possible (for the large-file fallback).
+    /// Expresses a pair of sides as a git `DiffSource` when possible (for the large-file fallback, including renames).
     static func gitSource(a: DiffSide, b: DiffSide) -> DiffSource? {
-        guard a.path == b.path else { return nil }
         switch (a.revision, b.revision) {
-        case (.index, .workingTree): return .workingTree(path: b.path)
-        case (.commit, .index): return .staged(path: b.path)
-        case (.commit(let x), .commit(let y)): return .compare(a: x, b: y, path: b.path)
-        case (.empty, .commit(let y)): return .commit(sha: y, path: b.path)
-        default: return nil
+        case (.tree, _), (_, .tree), (.blob, _), (_, .blob): return .snapshots(a: a, b: b)
+        default: break
+        }
+        switch (a.revision, b.revision) {
+        case (.index, .workingTree) where a.path == b.path:
+            return .workingTree(path: b.path)
+        case (.commit, .index) where a.path == b.path:
+            return .staged(path: b.path)
+        case (.commit(let x), .commit(let y)):
+            return .compare(a: x, b: y, path: b.path, oldPath: a.path == b.path ? nil : a.path)
+        case (.empty, .commit(let y)) where a.path == b.path:
+            return .commit(sha: y, path: b.path)
+        default:
+            return nil
         }
     }
 
@@ -279,6 +310,12 @@ enum DiffLoader {
         case .workingTree: return try? await repo.gitlinkSHA(path: side.path, revision: nil)
         case .index: return try? await repo.gitlinkSHA(path: side.path, revision: ":")
         case .commit(let sha): return try? await repo.gitlinkSHA(path: side.path, revision: sha)
+        case .tree(let oid):
+            guard let tree = GitObjectID(oid),
+                  let entry = try? await repo.snapshotTree(tree, path: GitPath(side.path)).first,
+                  entry.mode == "160000" else { return nil }
+            return entry.object.value
+        case .blob: return nil
         }
     }
 

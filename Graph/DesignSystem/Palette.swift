@@ -15,7 +15,7 @@
 //    lanes            one colour per commit-graph lane
 //    change colours   addition / deletion / modification / conflict (+ tints)
 //    status           info / positive / warning / critical
-//    brand accent     the purple "B" accent, used for renames and the app mark
+//    accent           the user's system accent colour (renames, active controls)
 //
 
 import SwiftUI
@@ -58,6 +58,8 @@ enum Palette {
     /// Three-way merge sides: A (ours/current) is blue, B (theirs/incoming) is purple.
     static let mergeOurs = modification
     static let mergeTheirs = Color(red: 0.66, green: 0.34, blue: 0.94)
+    /// Interactive rebase `fixup` action badge (distinct from `squash` addition green and `reword` modification blue).
+    static let rebaseFixup = Color(red: 0.10, green: 0.72, blue: 0.76)
     /// The user's system accent colour (System Settings › Appearance): selection, active controls,
     /// the A/B markers. The asset catalog's AccentColor is intentionally empty so this follows the system.
     static let accent = Color.accentColor
@@ -87,6 +89,28 @@ enum Palette {
     static let mergeOursHeaderBG = adaptive(mergeOurs, light: 0.22, dark: 0.24)
     static let mergeTheirsHeaderBG = adaptive(mergeTheirs, light: 0.22, dark: 0.24)
     static let resolvedBG = adaptive(addition, light: 0.14, dark: 0.12)
+    /// Tag badge fill and rim tints (adaptive so warm gold never turns muddy on dark surfaces).
+    static let tagTint = adaptive(conflict, light: 0.18, dark: 0.15)
+    static let tagBorder = adaptive(conflict, light: 0.45, dark: 0.35)
+
+    // MARK: Glass fallback & search highlights
+
+    /// Adaptive 1 pt rim for macOS 14–15 material fallbacks: subtle dark rim in Light Mode, specular white rim in Dark Mode.
+    static let glassRimNS = NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return isDark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.10)
+    }
+    static let glassRim = Color(nsColor: glassRimNS)
+
+    /// In-diff find match highlights for CoreGraphics row rendering.
+    static let findMatchNS = NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return conflictNS.withAlphaComponent(isDark ? 0.30 : 0.36)
+    }
+    static let findCurrentMatchNS = NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return NSColor.systemOrange.withAlphaComponent(isDark ? 0.62 : 0.55)
+    }
 
     // MARK: Status
 

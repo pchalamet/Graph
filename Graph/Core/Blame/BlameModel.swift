@@ -3,6 +3,7 @@ import Foundation
 /// Commit metadata attached to one or more blamed lines.
 struct BlameCommit: Hashable, Sendable {
     static let uncommittedSHA = String(repeating: "0", count: 40)
+    static let uncommittedSHA256 = String(repeating: "0", count: 64)
 
     let sha: String
     let authorName: String
@@ -14,14 +15,18 @@ struct BlameCommit: Hashable, Sendable {
     let isBoundary: Bool
 
     var shortSHA: String { String(sha.prefix(8)) }
-    var isUncommitted: Bool { sha == Self.uncommittedSHA }
+    var isUncommitted: Bool { sha == Self.uncommittedSHA || sha == Self.uncommittedSHA256 }
 
-    /// Compact single-token display name for dense blame gutters (e.g. "Trong Duong" → "Trong D.").
+    /// Compact display name for dense blame gutters (e.g. "Trong Duong" → "Trong D.").
     var compactAuthor: String {
         if isUncommitted { return "Uncommitted" }
         let trimmed = authorName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "Unknown" }
-        return trimmed
+        let tokens = trimmed.split(whereSeparator: \.isWhitespace)
+        guard tokens.count >= 2, let first = tokens.first, let lastInitial = tokens.last?.first else {
+            return trimmed
+        }
+        return "\(first) \(lastInitial)."
     }
 }
 
@@ -136,7 +141,7 @@ enum BlameParser {
                 guard !line.isEmpty else { continue }
                 let parts = line.split(separator: " ")
                 guard parts.count >= 3,
-                      parts[0].count == 40,
+                      GitRepository.isHexOID(parts[0]),
                       let orig = Int(parts[1]),
                       let final = Int(parts[2]) else { continue }
                 let sha = String(parts[0])
@@ -169,14 +174,14 @@ enum BlameParser {
                 let rest = line.dropFirst(9)
                 if let space = rest.firstIndex(of: " ") {
                     commits[sha]?.previousSHA = String(rest[..<space])
-                    commits[sha]?.previousFilename = String(rest[rest.index(after: space)...])
+                    commits[sha]?.previousFilename = Self.unquotePath(String(rest[rest.index(after: space)...]))
                 } else if !rest.isEmpty {
                     commits[sha]?.previousSHA = String(rest)
                 }
             } else if line == "boundary" {
                 commits[sha]?.isBoundary = true
             } else if line.hasPrefix("filename ") {
-                currentFilename = String(line.dropFirst(9))
+                currentFilename = Self.unquotePath(String(line.dropFirst(9)))
             }
         }
 
@@ -194,5 +199,47 @@ enum BlameParser {
         }
 
         return BlameDocument(path: path, revision: revision, commits: frozen, lines: lines)
+    }
+
+    /// Unquotes a C-escaped path emitted by `git blame --porcelain` when a path contains quotes, tabs, or backslashes.
+    static func unquotePath(_ raw: String) -> String {
+        guard raw.count >= 2, raw.first == "\"", raw.last == "\"" else { return raw }
+        var bytes: [UInt8] = []
+        let inner = Array(raw.utf8.dropFirst().dropLast())
+        var i = 0
+        while i < inner.count {
+            let b = inner[i]
+            if b == UInt8(ascii: "\\"), i + 1 < inner.count {
+                let next = inner[i + 1]
+                switch next {
+                case UInt8(ascii: "a"): bytes.append(0x07); i += 2
+                case UInt8(ascii: "b"): bytes.append(0x08); i += 2
+                case UInt8(ascii: "t"): bytes.append(0x09); i += 2
+                case UInt8(ascii: "n"): bytes.append(0x0A); i += 2
+                case UInt8(ascii: "v"): bytes.append(0x0B); i += 2
+                case UInt8(ascii: "f"): bytes.append(0x0C); i += 2
+                case UInt8(ascii: "r"): bytes.append(0x0D); i += 2
+                case UInt8(ascii: "\\"), UInt8(ascii: "\""): bytes.append(next); i += 2
+                case UInt8(ascii: "0")...UInt8(ascii: "7"):
+                    var val: UInt8 = 0
+                    var len = 0
+                    while len < 3, i + 1 + len < inner.count {
+                        let d = inner[i + 1 + len]
+                        guard d >= UInt8(ascii: "0"), d <= UInt8(ascii: "7") else { break }
+                        val = val &* 8 &+ (d - UInt8(ascii: "0"))
+                        len += 1
+                    }
+                    bytes.append(val)
+                    i += 1 + len
+                default:
+                    bytes.append(next)
+                    i += 2
+                }
+            } else {
+                bytes.append(b)
+                i += 1
+            }
+        }
+        return String(bytes: bytes, encoding: .utf8) ?? String(bytes: bytes, encoding: .isoLatin1) ?? raw
     }
 }

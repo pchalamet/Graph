@@ -35,7 +35,7 @@ extension ThirdPartyComponent {
                             summary: "The parser behind syntax highlighting.", purpose: .syntaxHighlighting,
                             url: URL(string: "https://github.com/tree-sitter/tree-sitter")!,
                             licenseText: LicenseText.treeSitter),
-        ThirdPartyComponent(name: "SwiftTreeSitter", version: "0.25.0", license: "BSD-3-Clause",
+        ThirdPartyComponent(name: "SwiftTreeSitter", version: "0.10.0", license: "BSD-3-Clause",
                             summary: "Lets Swift code use tree-sitter.", purpose: .syntaxHighlighting,
                             url: URL(string: "https://github.com/tree-sitter/swift-tree-sitter")!,
                             licenseText: LicenseText.swiftTreeSitter),

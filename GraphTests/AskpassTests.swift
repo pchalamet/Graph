@@ -329,7 +329,7 @@ final class AskpassTests: XCTestCase {
         try await GitRunner(workingDirectory: clone.url).runCancellable(["fetch"], environment: isolated, timeout: 30)
     }
 
-    /// Real ssh against a real sshd run through ProxyCommand (nothing listens): the host key question,
+    /// Real ssh against a one-shot sshd on loopback: the host key question,
     /// then the passphrase question, both answered through the bridge.
     func testSSHHostKeyAndPassphraseEndToEnd() async throws {
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd"), "no sshd")
@@ -343,11 +343,12 @@ final class AskpassTests: XCTestCase {
         try await keygen("host", "")
         try await keygen("client", "open sesame")
         try FileManager.default.copyItem(atPath: "\(d)/client.pub", toPath: "\(d)/authorized")
-        try "HostKey \(d)/host\nAuthorizedKeysFile \(d)/authorized\nStrictModes no\nUsePAM no\nPasswordAuthentication no\n"
+        try "HostKey \(d)/host\nAuthorizedKeysFile \(d)/authorized\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nMaxSessions 0\n"
             .write(toFile: "\(d)/sshd_config", atomically: true, encoding: .utf8)
+        let (port, serverTask) = try sshServer(in: directory)
         let ssh = "ssh -F /dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -i \(d)/client "
             + "-o UserKnownHostsFile=\(d)/known -o GlobalKnownHostsFile=/dev/null "
-            + "-o 'ProxyCommand=/usr/sbin/sshd -i -f \(d)/sshd_config -E \(d)/sshd.log'"
+            + "-o HostKeyAlias=bridge.invalid -p \(port)"
 
         var asked: [AskpassPrompt.Kind] = []
         AskpassCenter.shared.responder = { prompt in
@@ -355,19 +356,78 @@ final class AskpassTests: XCTestCase {
             if case .hostKey = prompt.kind { return .text("yes") }
             return .text("open sesame")
         }
-        // As an ordinary user sshd can't open a session afterwards, so only authentication is checked.
-        _ = try? await AskpassSession.interactive(scope: .window, label: "t") {
-            try await GitRunner(workingDirectory: self.directory).runCancellable(
-                ["-c", "core.sshCommand=\(ssh)", "ls-remote", "--", "\(NSUserName())@bridge.invalid:repo.git"],
-                environment: isolated, timeout: 30)
+        // MaxSessions 0 rejects the Git session after authentication without running a command in the user's home.
+        var clientError: Error?
+        do {
+            _ = try await AskpassSession.interactive(scope: .window, label: "t") {
+                try await GitRunner(workingDirectory: self.directory).runCancellable(
+                    ["-c", "core.sshCommand=\(ssh)", "ls-remote", "--", "\(NSUserName())@127.0.0.1:repo.git"],
+                    environment: isolated, timeout: 30)
+            }
+        } catch {
+            clientError = error
         }
-        XCTAssertEqual(asked.count, 2, "\(asked)")
+        let server = try await serverTask.value
+        defer {
+            if server.isRunning { server.terminate() }
+            server.waitUntilExit()
+        }
+        if let clientError, !(clientError is GitError) { throw clientError }
+        let log = try String(contentsOfFile: "\(d)/sshd.log", encoding: .utf8)
+        XCTAssertEqual(asked.count, 2, "\(asked)\n\(String(describing: clientError))\n\(log)")
         guard case .hostKey(let host, let type, _)? = asked.first else { return XCTFail("\(asked)") }
         XCTAssertEqual(host, "bridge.invalid")
         XCTAssertEqual(type, "ED25519")
         guard case .passphrase? = asked.last else { return XCTFail("\(asked)") }
-        let log = try String(contentsOfFile: "\(d)/sshd.log", encoding: .utf8)
         XCTAssertTrue(log.contains("Accepted publickey"), log)
         XCTAssertTrue(FileManager.default.fileExists(atPath: "\(d)/known"))
+    }
+
+    private func sshServer(in directory: URL) throws -> (UInt16, Task<Process, Error>) {
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        guard listener >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        do {
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_addr.s_addr = inet_addr("127.0.0.1")
+            let bound = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard bound == 0, listen(listener, 1) == 0,
+                  fcntl(listener, F_SETFD, FD_CLOEXEC) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let named = withUnsafeMutablePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) }
+            }
+            guard named == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            let server = Task.detached(priority: .userInitiated) { () throws -> Process in
+                defer { close(listener) }
+                var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+                guard poll(&ready, 1, 10_000) > 0 else { throw POSIXError(.ETIMEDOUT) }
+                let connection = accept(listener, nil, nil)
+                guard connection >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                let stream = FileHandle(fileDescriptor: connection, closeOnDealloc: true)
+                defer { try? stream.close() }
+                // inetd mode needs a connected socket, not ProxyCommand's separate stdin/stdout pipes.
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/sbin/sshd")
+                process.arguments = ["-i", "-f", directory.appendingPathComponent("sshd_config").path,
+                                     "-E", directory.appendingPathComponent("sshd.log").path]
+                process.standardInput = stream
+                process.standardOutput = stream
+                process.standardError = FileHandle.nullDevice
+                try process.run()
+                return process
+            }
+            return (UInt16(bigEndian: address.sin_port), server)
+        } catch {
+            close(listener)
+            throw error
+        }
     }
 }

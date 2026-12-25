@@ -98,6 +98,12 @@ struct GitError: LocalizedError, Sendable {
 /// Runs the system `git` binary. All calls are async and run off the main actor.
 struct GitRunner: Sendable {
     let workingDirectory: URL
+    let executable: String
+
+    init(workingDirectory: URL, executable: String = GitRunner.gitPath) {
+        self.workingDirectory = workingDirectory
+        self.executable = executable
+    }
 
     static let gitPath: String = {
         for path in ["/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git"]
@@ -134,7 +140,7 @@ struct GitRunner: Sendable {
                         onErrorOutput: (@Sendable (String) -> Void)? = nil,
                         onOutput: (@Sendable (String) -> Void)? = nil) async throws -> String {
         let session = AskpassSession.current
-        let result = try await ProcessRunner.run(executable: GitRunner.gitPath,
+        let result = try await ProcessRunner.run(executable: executable,
                                                  arguments: GitRunner.baseArguments + args,
                                                  environment: GitRunner.environment(adding: environment),
                                                  directory: workingDirectory, stdin: stdin,
@@ -164,12 +170,21 @@ struct GitRunner: Sendable {
     @discardableResult
     func runData(_ args: [String], stdin: Data? = nil, environment: [String: String] = [:],
                  allowedExitCodes: Set<Int32> = [0]) async throws -> Data {
+        let result = try await runResult(args, stdin: stdin, environment: environment, maxOutputBytes: nil)
+        try result.requireSuccess(command: args, allowed: allowedExitCodes)
+        return result.stdout
+    }
+
+    /// Exit codes are data; only launch, cancellation, timeout and output-limit failures throw here.
+    func runResult(_ args: [String], stdin: Data? = nil, environment: [String: String] = [:],
+                   timeout: TimeInterval? = nil, maxOutputBytes: Int? = 32 * 1_048_576) async throws -> GitCommandResult {
         ProcessRunner.ensureSIGPIPEIgnored()
         try Task.checkCancellation()
         let cwd = workingDirectory
         // Built here: the task's session isn't visible on the dispatch queue.
         let childEnvironment = GitRunner.environment(adding: environment)
         let control = ProcessControl()
+        let executable = executable
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -181,7 +196,7 @@ struct GitRunner: Sendable {
                             return
                         }
                         let process = Process()
-                        process.executableURL = URL(fileURLWithPath: GitRunner.gitPath)
+                        process.executableURL = URL(fileURLWithPath: executable)
                         process.arguments = GitRunner.baseArguments + args
                         process.currentDirectoryURL = cwd
                         process.environment = childEnvironment
@@ -213,39 +228,48 @@ struct GitRunner: Sendable {
                         }
                         control.didLaunch()
 
+                        let timer = DispatchSource.makeTimerSource(queue: .global())
+                        if let timeout {
+                            timer.schedule(deadline: .now() + max(0, timeout))
+                            timer.setEventHandler { control.timeout() }
+                        }
+                        timer.activate()
+                        defer { timer.cancel() }
+
                         // Drain both pipes (and feed stdin) concurrently to avoid deadlocks on large input or output.
                         // This block holds a pool thread until they finish, so the helpers must not need one from the
                         // same pool: with enough concurrent runs every thread would wait for work that can never start.
-                        let errBox = DataBox()
+                        let errBox = GitOutputBuffer(limit: maxOutputBytes)
+                        let outBox = GitOutputBuffer(limit: maxOutputBytes)
                         let group = DispatchGroup()
                         group.spawnThread {
-                            ProcessPipe.read(err.fileHandleForReading, control: control, consume: errBox.append)
+                            ProcessPipe.read(err.fileHandleForReading, control: control) {
+                                if !errBox.append($0) { control.cancel() }
+                            }
                         }
                         if let inPipe, let stdin {
                             group.spawnThread {
                                 ProcessPipe.write(stdin, to: inPipe.fileHandleForWriting, control: control)
                             }
                         }
-                        var outData = Data()
-                        ProcessPipe.read(out.fileHandleForReading, control: control) { outData.append($0) }
+                        ProcessPipe.read(out.fileHandleForReading, control: control) {
+                            if !outBox.append($0) { control.cancel() }
+                        }
                         process.waitUntilExit()
                         group.wait()
                         let termStatus = process.terminationStatus
                         control.detach()
 
-                        if control.isCancelled {
-                            cont.resume(throwing: CancellationError())
+                        if outBox.exceededLimit || errBox.exceededLimit {
+                            cont.resume(throwing: GitInspectionError.outputTooLarge(maxOutputBytes ?? 0))
                             return
                         }
-                        let errData = errBox.data
-                        if allowedExitCodes.contains(termStatus) {
-                            cont.resume(returning: outData)
-                        } else {
-                            // Some failures (nothing to commit, merge conflicts) are reported on stdout only.
-                            let detail = errData.isEmpty ? outData : errData
-                            cont.resume(throwing: GitError(command: args.joined(separator: " "),
-                                                           status: termStatus,
-                                                           stderr: String(decoding: detail, as: UTF8.self)))
+                        switch control.outcome {
+                        case .cancelled: cont.resume(throwing: CancellationError())
+                        case .timedOut: cont.resume(throwing: ProcessRunError.timedOut(timeout ?? 0))
+                        case .normal:
+                            cont.resume(returning: GitCommandResult(status: termStatus,
+                                                                   stdout: outBox.data, stderr: errBox.data))
                         }
                     }
                 }

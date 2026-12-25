@@ -8,10 +8,12 @@ struct GitRepository: Sendable {
 
     var name: String { url.lastPathComponent }
 
-    init(url: URL) {
+    init(url: URL, gitExecutable: String = GitRunner.gitPath) {
         self.url = url
-        self.git = GitRunner(workingDirectory: url)
+        self.git = GitRunner(workingDirectory: url, executable: gitExecutable)
     }
+
+    var gitExecutable: String { git.executable }
 
     /// Resolves the top-level working tree for any folder inside a repository.
     static func open(_ folder: URL) async throws -> GitRepository {
@@ -67,18 +69,26 @@ struct GitRepository: Sendable {
         return GitRepository(url: destination)
     }
 
+    /// True when `s` is a valid 40-char (SHA-1) or 64-char (SHA-256) hexadecimal Git object ID.
+    static func isHexOID<S: StringProtocol>(_ s: S) -> Bool {
+        guard s.count == 40 || s.count == 64 else { return false }
+        return s.utf8.allSatisfy {
+            ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) || ($0 >= 0x41 && $0 <= 0x46)
+        }
+    }
+
     /// Initializes a new Git repository at `destination`, optionally committing an initial `README.md`.
     static func create(at destination: URL, initialBranch: String = "main", createReadme: Bool = false) async throws -> GitRepository {
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         let branch = initialBranch.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetBranch = branch.isEmpty ? "main" : branch
         let runner = GitRunner(workingDirectory: destination)
-        try await runner.run(["init", "-b", targetBranch])
+        try await runner.run(["init", "--initial-branch=\(targetBranch)"])
         if createReadme {
             let readmeURL = destination.appendingPathComponent("README.md")
             let content = "# \(destination.lastPathComponent)\n"
             try content.write(to: readmeURL, atomically: true, encoding: .utf8)
-            try await runner.run(["add", "README.md"])
+            try await runner.run(["add", "--", "README.md"])
             try await runner.run(["commit", "-m", "Initial commit"])
         }
         return GitRepository(url: destination)
@@ -91,6 +101,13 @@ struct GitRepository: Sendable {
     @discardableResult
     func rawData(_ args: [String], stdin: Data? = nil, allowedExitCodes: Set<Int32> = [0]) async throws -> Data {
         try await git.runData(args, stdin: stdin, allowedExitCodes: allowedExitCodes)
+    }
+
+    func rawResult(_ args: [String], stdin: Data? = nil, timeout: TimeInterval? = 60,
+                   maxOutputBytes: Int? = 32 * 1_048_576,
+                   environment: [String: String] = ["GIT_NO_LAZY_FETCH": "1"]) async throws -> GitCommandResult {
+        try await git.runResult(args, stdin: stdin, environment: environment,
+                                timeout: timeout, maxOutputBytes: maxOutputBytes)
     }
 
     func rawCancellable(_ args: [String], environment: [String: String] = [:], timeout: TimeInterval? = nil,
@@ -110,7 +127,11 @@ struct GitRepository: Sendable {
         }
 
         let head: FileStat
+        let headLog: FileStat
         let branchRef: FileStat
+        let refsHeadsDir: FileStat
+        let refsRemotesDir: FileStat
+        let refsTagsDir: FileStat
         let packedRefs: FileStat
         let stashLog: FileStat
         let mergeHead: FileStat
@@ -201,7 +222,11 @@ struct GitRepository: Sendable {
         func refsOrOperationDiffers(from other: MetadataFingerprint) -> Bool {
             historyInputs == nil || historyInputs != other.historyInputs
                 || head != other.head
+                || headLog != other.headLog
                 || branchRef != other.branchRef
+                || refsHeadsDir != other.refsHeadsDir
+                || refsRemotesDir != other.refsRemotesDir
+                || refsTagsDir != other.refsTagsDir
                 || packedRefs != other.packedRefs
                 || stashLog != other.stashLog
                 || mergeHead != other.mergeHead
@@ -242,7 +267,11 @@ struct GitRepository: Sendable {
             } ?? ""
             return MetadataFingerprint(
                 head: statFile(headPath),
+                headLog: statFile(gitDir.appendingPathComponent("logs/HEAD").path),
                 branchRef: branchRefPath.isEmpty ? FileStat(exists: false, sec: 0, nsec: 0, size: 0, inode: 0) : statFile(branchRefPath),
+                refsHeadsDir: statFile(commonDir.appendingPathComponent("refs/heads").path),
+                refsRemotesDir: statFile(commonDir.appendingPathComponent("refs/remotes").path),
+                refsTagsDir: statFile(commonDir.appendingPathComponent("refs/tags").path),
                 packedRefs: statFile(commonDir.appendingPathComponent("packed-refs").path),
                 stashLog: statFile(commonDir.appendingPathComponent("logs/refs/stash").path),
                 mergeHead: statFile(gitDir.appendingPathComponent("MERGE_HEAD").path),
@@ -333,13 +362,20 @@ struct GitRepository: Sendable {
     func log(limit: Int = 2000, all: Bool = true, includeRemotes: Bool = true, ref: String? = nil, path: String? = nil, follow: Bool = false) async throws -> [Commit] {
         var args = ["log", "--topo-order", "-n", String(limit),
                     "--format=%H\u{1f}%P\u{1f}%an\u{1f}%ae\u{1f}%at\u{1f}%s\u{1f}%b\u{1e}"]
-        if let ref { args.append(ref) }
-        else if all {
+        if ref == nil && all {
             args += includeRemotes ? ["--branches", "--tags", "--remotes"] : ["--branches", "--tags"]
-            args.append("HEAD")
         }
         if follow { args.append("--follow") }
-        if let path { args += ["--", path] }
+        args.append("--end-of-options")
+        if let ref {
+            args.append(ref)
+        } else if all {
+            if (try? await headSHA()) != nil {
+                args.append("HEAD")
+            }
+        }
+        args.append("--")
+        if let path { args.append(path) }
         let out = try await git.run(args, allowedExitCodes: [0, 128])
         return Self.parseLog(out)
     }
@@ -368,12 +404,56 @@ struct GitRepository: Sendable {
     /// Files changed by a commit (relative to its first parent; root commits vs empty tree).
     /// Cancelling the calling task stops git, so skimming past commits leaves nothing running.
     func commitFiles(_ sha: String) async throws -> [CommitFile] {
-        let out = try await git.runCancellable(["show", "--format=", "--raw", "--numstat", "-M", "--first-parent", sha])
-        return Self.parseRawNumstat(out)
+        let out = try await git.runCancellable(["show", "--format=", "--raw", "--numstat", "-z", "-M", "--first-parent", "--end-of-options", sha, "--"])
+        return Self.parseRawNumstatZ(out)
+    }
+
+    /// Output of `--raw --numstat -z`: lossless NUL-delimited parsing of statuses, renames, and line counts.
+    static func parseRawNumstatZ(_ out: String) -> [CommitFile] {
+        var tokens = out.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)[...]
+        if tokens.last == "" { _ = tokens.popLast() }
+        var rawItems: [(path: String, oldPath: String?, status: FileStatusCode)] = []
+        var stats: [String: (Int, Int)] = [:]
+
+        while let tok = tokens.popFirst() {
+            if tok.isEmpty { continue }
+            if tok.hasPrefix(":") {
+                // `:100644 100644 1a2b3c 4d5e6f R087` followed by 1 path (or oldPath + newPath for R/C).
+                guard let space = tok.lastIndex(of: " ") else { continue }
+                let statusToken = tok[tok.index(after: space)...]
+                guard let code = statusToken.first else { continue }
+                let status = FileStatusCode(rawValue: code) ?? .modified
+                if code == "R" || code == "C" {
+                    guard let oldP = tokens.popFirst(), let newP = tokens.popFirst() else { break }
+                    rawItems.append((path: newP, oldPath: oldP, status: status))
+                } else {
+                    guard let p = tokens.popFirst() else { break }
+                    rawItems.append((path: p, oldPath: nil, status: status))
+                }
+            } else {
+                let parts = tok.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+                guard parts.count == 3 else { continue }
+                let add = Int(parts[0]) ?? 0
+                let del = Int(parts[1]) ?? 0
+                let path: String
+                if parts[2].isEmpty {
+                    guard let _ = tokens.popFirst(), let newP = tokens.popFirst() else { break }
+                    path = newP
+                } else {
+                    path = parts[2]
+                }
+                stats[path] = (add, del)
+            }
+        }
+        return rawItems.map { item in
+            let s = stats[item.path] ?? (0, 0)
+            return CommitFile(path: item.path, oldPath: item.oldPath, status: item.status, additions: s.0, deletions: s.1)
+        }
     }
 
     /// Output of `--raw --numstat`: one run of git yields both the statuses and the line counts.
     static func parseRawNumstat(_ out: String) -> [CommitFile] {
+        if out.contains("\0") { return parseRawNumstatZ(out) }
         var nameStatus: [Substring] = [], numstat: [Substring] = []
         for line in out.split(separator: "\n") {
             guard line.hasPrefix(":") else { numstat.append(line); continue }
@@ -392,17 +472,17 @@ struct GitRepository: Sendable {
         } else {
             rangeArgs = [mode == .threeDot ? "\(base)...\(target)" : "\(base)..\(target)"]
         }
-        async let ns = git.run(["diff", "--name-status", "-M"] + rangeArgs)
-        async let num = git.run(["diff", "--numstat", "-M"] + rangeArgs)
+        async let ns = git.run(["diff", "--name-status", "-z", "-M", "--end-of-options"] + rangeArgs + ["--"])
+        async let num = git.run(["diff", "--numstat", "-z", "-M", "--end-of-options"] + rangeArgs + ["--"])
         let (nameStatus, numstat) = try await (ns, num)
-        return Self.parseChangedFiles(nameStatus: nameStatus, numstat: numstat)
+        return Self.parseChangedFilesZ(nameStatus: nameStatus, numstat: numstat)
     }
 
     /// Common ancestor commit SHA of `a` and `b`, or `nil` when they share no history.
     func mergeBase(_ a: String, _ b: String) async throws -> String? {
-        let out = try await git.run(["merge-base", a, b], allowedExitCodes: [0, 1, 128])
+        let out = try await git.run(["merge-base", "--end-of-options", a, b], allowedExitCodes: [0, 1, 128])
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return out.count == 40 ? out : nil
+        return Self.isHexOID(out) ? out : nil
     }
 
     /// Commits reachable from `target` but not `base`.
@@ -411,7 +491,54 @@ struct GitRepository: Sendable {
         return try await log(limit: limit, all: false, ref: "\(base)..\(target)")
     }
 
+    /// Parses `git diff --numstat -z` output into `path -> (additions, deletions)`.
+    static func parseNumstatZ(_ numstat: String) -> [String: (Int, Int)] {
+        var stats: [String: (Int, Int)] = [:]
+        var tokens = numstat.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)[...]
+        if tokens.last == "" { _ = tokens.popLast() }
+        while let tok = tokens.popFirst() {
+            if tok.isEmpty { continue }
+            let parts = tok.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 3 else { continue }
+            let add = Int(parts[0]) ?? 0
+            let del = Int(parts[1]) ?? 0
+            let path: String
+            if parts[2].isEmpty {
+                guard let _ = tokens.popFirst(), let newP = tokens.popFirst() else { break }
+                path = newP
+            } else {
+                path = parts[2]
+            }
+            stats[path] = (add, del)
+        }
+        return stats
+    }
+
+    static func parseChangedFilesZ(nameStatus: String, numstat: String) -> [CommitFile] {
+        let stats = parseNumstatZ(numstat)
+        var tokens = nameStatus.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)[...]
+        if tokens.last == "" { _ = tokens.popLast() }
+        var out: [CommitFile] = []
+        while let statusTok = tokens.popFirst() {
+            guard let code = statusTok.first else { continue }
+            let status = FileStatusCode(rawValue: code) ?? .modified
+            if code == "R" || code == "C" {
+                guard let oldP = tokens.popFirst(), let newP = tokens.popFirst() else { break }
+                let s = stats[newP] ?? (0, 0)
+                out.append(CommitFile(path: newP, oldPath: oldP, status: status, additions: s.0, deletions: s.1))
+            } else {
+                guard let p = tokens.popFirst() else { break }
+                let s = stats[p] ?? (0, 0)
+                out.append(CommitFile(path: p, oldPath: nil, status: status, additions: s.0, deletions: s.1))
+            }
+        }
+        return out
+    }
+
     static func parseChangedFiles(nameStatus: String, numstat: String) -> [CommitFile] {
+        if nameStatus.contains("\0") || numstat.contains("\0") {
+            return parseChangedFilesZ(nameStatus: nameStatus, numstat: numstat)
+        }
         var stats: [String: (Int, Int)] = [:]
         for line in numstat.split(separator: "\n") {
             let p = line.split(separator: "\t", maxSplits: 2).map(String.init)
@@ -429,28 +556,63 @@ struct GitRepository: Sendable {
         }
     }
 
-    /// `dir/{a => b}/file` → `dir/b/file`
+    /// `dir/{a => b}/file` → `dir/b/file` (crash-safe even on literal `{`/`}` or root moves `{src => }/file`).
     static func resolveRenamePath(_ s: String) -> String {
-        if let open = s.firstIndex(of: "{"), let close = s.firstIndex(of: "}") {
-            let inner = s[s.index(after: open)..<close]
-            let newPart = inner.components(separatedBy: " => ").last ?? ""
-            let joined = String(s[..<open]) + newPart + String(s[s.index(after: close)...])
-            return joined.replacingOccurrences(of: "//", with: "/")
+        guard let arrow = s.range(of: " => ") else { return s }
+        if let open = s[..<arrow.lowerBound].lastIndex(of: "{"),
+           let close = s[arrow.upperBound...].firstIndex(of: "}"),
+           open < close {
+            let newPart = String(s[arrow.upperBound..<close])
+            var joined = String(s[..<open]) + newPart + String(s[s.index(after: close)...])
+            while joined.contains("//") {
+                joined = joined.replacingOccurrences(of: "//", with: "/")
+            }
+            if !s.hasPrefix("/") && joined.hasPrefix("/") {
+                joined.removeFirst()
+            }
+            if !s.hasSuffix("/") && joined.hasSuffix("/") && joined.count > 1 {
+                joined.removeLast()
+            }
+            return joined
         }
-        return s.components(separatedBy: " => ").last ?? s
+        return String(s[arrow.upperBound...])
     }
 
     // MARK: - Refs
 
+    /// Splits a short remote-branch name (`origin/feature/x` or `upstream/team/main`) against configured remotes,
+    /// preferring the longest matching remote prefix so remote names containing `/` work reliably.
+    static func splitRemoteBranch(_ remoteBranch: String, knownRemotes: [String] = []) -> (remote: String, branch: String)? {
+        for remote in knownRemotes.sorted(by: { $0.count > $1.count }) where !remote.isEmpty {
+            let prefix = remote + "/"
+            if remoteBranch.hasPrefix(prefix) {
+                let branch = String(remoteBranch.dropFirst(prefix.count))
+                if !branch.isEmpty {
+                    return (remote, branch)
+                }
+            }
+        }
+        let parts = remoteBranch.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        return (parts[0], parts[1])
+    }
+
     func refs() async throws -> [GitRef] {
-        try await readRefs(["refs/heads", "refs/remotes", "refs/tags"])
+        async let remoteNames = (try? remotes()) ?? []
+        async let out = readRefData(["refs/heads", "refs/remotes", "refs/tags"])
+        let (data, knownRemotes) = try await (out, remoteNames)
+        return Self.parseRefs(data, knownRemotes: knownRemotes)
     }
 
     /// Partition only large packed snapshots. Git still sees all namespaces for :short,
     /// tracking, tag peeling and worktree ownership, including when given a path prefix.
     func partitionedRefs(splitRemotes: Bool = false) async throws -> [GitRef] {
+        async let remoteNames = (try? remotes()) ?? []
         async let local = readRefs(["refs/heads", "refs/tags"])
-        async let remote = splitRemotes ? groupedRemoteRefs() : readRefs(["refs/remotes"])
+        let knownRemotes = await remoteNames
+        async let remote = splitRemotes
+            ? groupedRemoteRefs(knownRemotes: knownRemotes)
+            : readRefs(["refs/remotes"], knownRemotes: knownRemotes)
         let (both, branches) = try await (local, remote)
         let tags = both.firstIndex { $0.kind == .tag } ?? both.endIndex
         return Array(both[..<tags]) + branches + both[tags...]
@@ -511,7 +673,7 @@ struct GitRepository: Sendable {
         return parts.count == 3 ? parts : nil
     }
 
-    private func groupedRemoteRefs() async throws -> [GitRef] {
+    private func groupedRemoteRefs(knownRemotes: [String] = []) async throws -> [GitRef] {
         #if GRAPH_PERF
         let start = ContinuousClock.now
         #endif
@@ -525,7 +687,7 @@ struct GitRepository: Sendable {
         print("REMOTE discovery=\(received - start) grouping=\(ContinuousClock.now - received) groups=\(plan?.map(\.count) ?? [])")
         #endif
         guard let groups = plan else {
-            return try await readRefs(["refs/remotes"])
+            return try await readRefs(["refs/remotes"], knownRemotes: knownRemotes)
         }
         async let a = readRefData(groups[0])
         async let b = readRefData(groups[1])
@@ -534,7 +696,7 @@ struct GitRepository: Sendable {
         // Check even symbolic HEAD records before parseRefs filters them out. A mismatch
         // takes the store's sequential retry, including a fresh log and a single ref read.
         guard Self.matchesRemoteNames(chunks, names: names) else { throw RemoteNamesChanged() }
-        return chunks.flatMap(Self.parseRefs)
+        return chunks.flatMap { Self.parseRefs($0, knownRemotes: knownRemotes) }
     }
 
     private struct RemoteNamesChanged: Error {}
@@ -565,24 +727,24 @@ struct GitRepository: Sendable {
         ] + namespaces)
     }
 
-    private func readRefs(_ namespaces: [String]) async throws -> [GitRef] {
+    private func readRefs(_ namespaces: [String], knownRemotes: [String] = []) async throws -> [GitRef] {
         #if GRAPH_PERF
         let start = ContinuousClock.now
         #endif
         let out = try await readRefData(namespaces)
         #if GRAPH_PERF
         let received = ContinuousClock.now
-        let refs = Self.parseRefs(out)
+        let refs = Self.parseRefs(out, knownRemotes: knownRemotes)
         print("REFCOST count=\(refs.count) git=\(received - start) parse=\(ContinuousClock.now - received)")
         return refs
         #else
-        return Self.parseRefs(out)
+        return Self.parseRefs(out, knownRemotes: knownRemotes)
         #endif
     }
 
     /// Keep Git's disambiguated short names and peeled targets. A NUL terminates each record
     /// because a linked worktree path may itself contain newlines or the field separator.
-    static func parseRefs(_ data: Data) -> [GitRef] {
+    static func parseRefs(_ data: Data, knownRemotes: [String] = []) -> [GitRef] {
         data.withUnsafeBytes { buffer in
             let bytes = buffer.bindMemory(to: UInt8.self)
             var result: [GitRef] = []
@@ -607,10 +769,15 @@ struct GitRepository: Sendable {
                         if kv[0] == "behind" { behind = Int(kv[1]) ?? 0 }
                     }
                 }
-                result.append(GitRef(fullName: full, name: field(1), kind: kind,
+                let shortName = field(1)
+                let resolvedRemote = kind == .remoteBranch && !knownRemotes.isEmpty
+                    ? Self.splitRemoteBranch(shortName, knownRemotes: knownRemotes)?.remote
+                    : nil
+                result.append(GitRef(fullName: full, name: shortName, kind: kind,
                                      target: field(f[3].isEmpty ? 2 : 3), isCurrent: f[4].first == 42,
                                      upstream: f[5].isEmpty ? nil : field(5), ahead: ahead, behind: behind,
-                                     worktreePath: f[8].isEmpty ? nil : field(8)))
+                                     worktreePath: f[8].isEmpty ? nil : field(8),
+                                     explicitRemoteName: resolvedRemote))
             }
             return result
         }
@@ -619,8 +786,9 @@ struct GitRepository: Sendable {
     func headSHA() async throws -> String? {
         try Task.checkCancellation()
         if let sha = local.headSHA() { return sha }
-        let s = try await git.run(["rev-parse", "HEAD"], allowedExitCodes: [0, 128]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.count == 40 ? s : nil
+        let s = try await git.run(["rev-parse", "--verify", "-q", "HEAD"], allowedExitCodes: [0, 1, 128])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self.isHexOID(s) ? s : nil
     }
 
     func currentBranch() async throws -> String? {
@@ -670,8 +838,10 @@ struct GitRepository: Sendable {
     func addRemote(name: String, url: String) async throws {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty, trimmedName.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
-            throw GitError(command: "remote add", status: 1, stderr: "Remote name cannot be empty or contain spaces.")
+        guard !trimmedName.isEmpty,
+              !trimmedName.hasPrefix("-"),
+              trimmedName.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            throw GitError(command: "remote add", status: 1, stderr: "Remote name cannot be empty, start with '-', or contain spaces.")
         }
         guard !trimmedURL.isEmpty else {
             throw GitError(command: "remote add", status: 1, stderr: "Remote URL cannot be empty.")
@@ -702,8 +872,10 @@ struct GitRepository: Sendable {
     func renameRemote(_ old: String, to new: String) async throws {
         let trimmedOld = old.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNew = new.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedNew.isEmpty, trimmedNew.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
-            throw GitError(command: "remote rename", status: 1, stderr: "Remote name cannot be empty or contain spaces.")
+        guard !trimmedNew.isEmpty,
+              !trimmedNew.hasPrefix("-"),
+              trimmedNew.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            throw GitError(command: "remote rename", status: 1, stderr: "Remote name cannot be empty, start with '-', or contain spaces.")
         }
         guard trimmedOld != trimmedNew else { return }
         try await git.run(["remote", "rename", "--", trimmedOld, trimmedNew])
@@ -760,8 +932,8 @@ struct GitRepository: Sendable {
             #if GRAPH_PERF
             let numStart = ContinuousClock.now
             #endif
-            async let unstagedNum: String? = needsUnstagedNumstat ? try await git.run(["diff", "--numstat"]) : nil
-            async let stagedNum: String? = needsStagedNumstat ? try await git.run(["diff", "--cached", "--numstat"]) : nil
+            async let unstagedNum: String? = needsUnstagedNumstat ? try await git.run(["diff", "--numstat", "-z"]) : nil
+            async let stagedNum: String? = needsStagedNumstat ? try await git.run(["diff", "--cached", "--numstat", "-z"]) : nil
             let (uOut, sOut) = try await (unstagedNum, stagedNum)
             #if GRAPH_PERF
             if st.unstaged.count == 5000 {
@@ -769,11 +941,7 @@ struct GitRepository: Sendable {
             }
             #endif
             func apply(_ num: String, to list: inout [FileChange]) {
-                var map: [String: (Int, Int)] = [:]
-                for l in num.split(separator: "\n") {
-                    let p = l.split(separator: "\t", maxSplits: 2).map(String.init)
-                    if p.count == 3 { map[Self.resolveRenamePath(p[2])] = (Int(p[0]) ?? 0, Int(p[1]) ?? 0) }
-                }
+                let map = Self.parseNumstatZ(num)
                 for i in list.indices { if let s = map[list[i].path] { list[i].additions = s.0; list[i].deletions = s.1 } }
             }
             if let uOut { apply(uOut, to: &st.unstaged) }
@@ -842,24 +1010,40 @@ struct GitRepository: Sendable {
             let parents = try await commit(sha)?.parents ?? []
             if let p = parents.first { args += [p, sha, "--", path] }
             else { args = ["show", "--format=", "--no-color", "-U\(context)", sha, "--", path] }
-        case .compare(let a, let b, let path, _):
-            args += [a, b, "--", path]
+        case .compare(let a, let b, let path, let oldPath):
+            if let oldPath, oldPath != path {
+                args += ["\(a):\(oldPath)", "\(b):\(path)"]
+            } else {
+                args += [a, b, "--", path]
+            }
+        case .snapshots(let a, let b):
+            return try await snapshotDiffText(a: a, b: b, context: context, ignoreWhitespace: ignoreWhitespace)
         }
         return try await git.run(args)
     }
 
+    /// Decodes file contents at a revision (`nil` = working tree, `":"` = index, `":1:"`..`":3:"` = merge stages)
+    /// while preserving non-UTF-8 encodings (Latin-1 fallback) and capping oversized binary reads.
+    func decodedFileContents(path: String, revision: String?, maxBytes: Int64 = 32 * 1024 * 1024) async throws -> (text: String, encoding: String.Encoding, isBinary: Bool) {
+        let blob = try await fileBlob(path: path, revision: revision, maxBytes: maxBytes)
+        if blob.isTooLargeForPreview {
+            return ("", .utf8, true)
+        }
+        guard blob.exists, let data = blob.data else {
+            return ("", .utf8, false)
+        }
+        if data.prefix(8192).contains(0) {
+            return (String(data: data, encoding: .isoLatin1) ?? "", .isoLatin1, true)
+        }
+        if let utf8 = String(data: data, encoding: .utf8) {
+            return (utf8, .utf8, false)
+        }
+        return (String(data: data, encoding: .isoLatin1) ?? "", .isoLatin1, false)
+    }
+
     /// File contents at a revision (`nil` = working tree, ":" = index, ":1:"/":2:"/":3:" = merge stages).
     func fileContents(path: String, revision: String?) async throws -> String {
-        guard let revision else {
-            let data = (try? Data(contentsOf: url.appendingPathComponent(path))) ?? Data()
-            return String(decoding: data, as: UTF8.self)
-        }
-        try Task.checkCancellation()
-        if case .bytes(let data) = local.blob(path: path, revision: revision, maxBytes: .max) {
-            return String(decoding: data, as: UTF8.self)
-        }
-        let spec = revision.hasPrefix(":") ? "\(revision)\(path)" : "\(revision):\(path)"
-        return try await git.run(["show", spec], allowedExitCodes: [0, 128])
+        try await decodedFileContents(path: path, revision: revision).text
     }
 
     /// Raw file bytes + metadata at a revision (`nil` = working tree, `":"` = index, `<sha>` = commit).
@@ -939,12 +1123,75 @@ struct GitRepository: Sendable {
     func unstageAll() async throws { try await git.run(["reset", "-q"], allowedExitCodes: [0, 128]) }
 
     func discard(_ changes: [FileChange]) async throws {
-        let submodules = changes.filter(\.isSubmodule).map(\.path)
+        let submodules = Array(Set(changes.filter(\.isSubmodule).map(\.path))).sorted()
         let untracked = changes.filter { !$0.isSubmodule && $0.status == .untracked }.map(\.path)
-        let tracked = changes.filter { !$0.isSubmodule && $0.status != .untracked }.map(\.path)
-        if !tracked.isEmpty { try await git.run(["checkout", "--"] + tracked) }
-        if !submodules.isEmpty { try await git.run(["submodule", "update", "--"] + submodules) }
-        for p in untracked { try? FileManager.default.removeItem(at: url.appendingPathComponent(p)) }
+        let stagedAddedOrCopied = changes.filter { !$0.isSubmodule && $0.staged && ($0.status == .added || $0.status == .copied) }
+        let stagedRenamed = changes.filter { !$0.isSubmodule && $0.staged && $0.status == .renamed }
+        let stagedTrackedInHead = changes.filter {
+            !$0.isSubmodule && $0.staged && $0.status != .untracked && $0.status != .added && $0.status != .copied && $0.status != .renamed
+        }
+        let unstagedTracked = Array(Set(changes.filter { !$0.isSubmodule && !$0.staged && $0.status != .untracked }.map(\.path))).sorted()
+
+        let hasStaged = !stagedAddedOrCopied.isEmpty || !stagedRenamed.isEmpty || !stagedTrackedInHead.isEmpty
+        let hasHead = hasStaged ? (try await headSHA() != nil) : false
+
+        var pathsToTrash = Set(untracked)
+        var handledPaths = Set<String>()
+
+        let stagedNewPaths = Array(Set(stagedAddedOrCopied.map(\.path) + stagedRenamed.map(\.path))).sorted()
+        if !stagedNewPaths.isEmpty {
+            try await git.run(["rm", "--cached", "-f", "--"] + stagedNewPaths)
+            handledPaths.formUnion(stagedNewPaths)
+            for change in stagedAddedOrCopied {
+                pathsToTrash.insert(change.path)
+            }
+            for change in stagedRenamed where change.path != change.oldPath {
+                pathsToTrash.insert(change.path)
+            }
+        }
+
+        var restoreFromHead = Set(stagedTrackedInHead.map(\.path))
+        for change in stagedRenamed {
+            if let oldPath = change.oldPath, !oldPath.isEmpty {
+                restoreFromHead.insert(oldPath)
+            }
+        }
+        handledPaths.formUnion(restoreFromHead)
+
+        if !restoreFromHead.isEmpty {
+            if hasHead {
+                try await git.run(["checkout", "HEAD", "--"] + restoreFromHead.sorted())
+            } else {
+                try await git.run(["rm", "--cached", "-f", "--"] + restoreFromHead.sorted())
+            }
+        }
+
+        let remainingUnstaged = unstagedTracked.filter { !handledPaths.contains($0) }
+        if !remainingUnstaged.isEmpty {
+            try await git.run(["checkout", "--"] + remainingUnstaged)
+        }
+        if !submodules.isEmpty {
+            try await git.run(["submodule", "update", "--force", "--"] + submodules)
+            let fm = FileManager.default
+            for sub in submodules {
+                let subURL = url.appendingPathComponent(sub)
+                if fm.fileExists(atPath: subURL.appendingPathComponent(".git").path) {
+                    let subRunner = GitRunner(workingDirectory: subURL)
+                    _ = try? await subRunner.run(["checkout", "--", "."])
+                    _ = try? await subRunner.run(["clean", "-fd"])
+                }
+            }
+        }
+        let fm = FileManager.default
+        for p in pathsToTrash.sorted() {
+            let target = url.appendingPathComponent(p)
+            guard fm.fileExists(atPath: target.path) else { continue }
+            do {
+                try fm.trashItem(at: target, resultingItemURL: nil)
+            } catch {
+                try fm.removeItem(at: target)
+            }
+        }
     }
 
     // MARK: Hunks
@@ -1013,44 +1260,229 @@ struct GitRepository: Sendable {
 
     // MARK: - Branches / remotes
 
-    func checkout(_ ref: String) async throws { try await git.run(["checkout", ref]) }
+    /// Resolves a revision argument so it can never be parsed as a CLI option by `git checkout` or `git reset`
+    /// without passing `--end-of-options`, which breaks on Apple Git 2.39.3 (macOS 14 Sonoma) before Git 2.43.1.
+    private func safeNonOptionRevision(_ ref: String, command: String, preferFullRef: Bool = false) async throws -> String {
+        guard ref.hasPrefix("-") else { return ref }
+        if preferFullRef {
+            let sym = try await git.run(
+                ["rev-parse", "--verify", "-q", "--symbolic-full-name", "--end-of-options", ref],
+                allowedExitCodes: [0, 1, 128]
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !sym.isEmpty, !sym.hasPrefix("-") { return sym }
+        }
+        let oid = try await git.run(
+            ["rev-parse", "--verify", "-q", "--end-of-options", "\(ref)^{commit}"],
+            allowedExitCodes: [0, 1, 128]
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        if Self.isHexOID(oid) { return oid }
+        throw GitError(command: command, status: 128, stderr: "Invalid revision name '\(ref)'.")
+    }
+
+    func checkout(_ ref: String) async throws {
+        let safeRef = try await safeNonOptionRevision(ref, command: "checkout", preferFullRef: true)
+        try await git.run(["checkout", safeRef, "--"])
+    }
 
     /// Detaches HEAD at a commit.
-    func checkoutDetached(_ sha: String) async throws { try await git.run(["checkout", "--detach", sha]) }
+    func checkoutDetached(_ sha: String) async throws {
+        let safeSHA = try await safeNonOptionRevision(sha, command: "checkout")
+        try await git.run(["checkout", "--detach", safeSHA, "--"])
+    }
 
     /// Checks out a remote branch as a new local tracking branch.
     func checkoutRemote(_ remoteBranch: String) async throws {
-        let local = remoteBranch.split(separator: "/").dropFirst().joined(separator: "/")
-        try await git.run(["checkout", "-b", local, "--track", remoteBranch])
+        let knownRemotes = (try? await remotes()) ?? []
+        let local = Self.splitRemoteBranch(remoteBranch, knownRemotes: knownRemotes)?.branch
+            ?? remoteBranch.split(separator: "/").dropFirst().joined(separator: "/")
+        guard !local.isEmpty, !local.hasPrefix("-") else {
+            throw GitError(command: "checkout", status: 128, stderr: "Invalid local branch name '\(local)'.")
+        }
+        let safeRemote = remoteBranch.hasPrefix("-") ? "refs/remotes/\(remoteBranch)" : remoteBranch
+        try await git.run(["checkout", "-b", local, "--track", safeRemote, "--"])
     }
 
     func createBranch(_ name: String, from start: String? = nil, checkout: Bool = true) async throws {
-        if checkout { try await git.run(["checkout", "-b", name] + (start.map { [$0] } ?? [])) }
-        else { try await git.run(["branch", name] + (start.map { [$0] } ?? [])) }
+        if checkout {
+            guard !name.hasPrefix("-") else {
+                throw GitError(command: "checkout", status: 128, stderr: "Invalid branch name '\(name)'.")
+            }
+            if let start {
+                let safeStart = try await safeNonOptionRevision(start, command: "checkout", preferFullRef: true)
+                try await git.run(["checkout", "-b", name, safeStart, "--"])
+            } else {
+                try await git.run(["checkout", "-b", name])
+            }
+        } else {
+            try await git.run(["branch", "--end-of-options", name] + (start.map { [$0] } ?? []))
+        }
     }
 
     func deleteBranch(_ name: String, force: Bool = false) async throws {
-        try await git.run(["branch", force ? "-D" : "-d", name])
+        try await git.run(["branch", force ? "-D" : "-d", "--end-of-options", name])
     }
 
     func renameBranch(_ old: String, to new: String) async throws {
-        try await git.run(["branch", "-m", old, new])
+        try await git.run(["branch", "-m", "--end-of-options", old, new])
     }
 
-    /// Deletes a branch on its remote (`remoteBranch` is the short ref name, e.g. `origin/feature/x`).
-    func deleteRemoteBranch(_ remoteBranch: String) async throws {
-        let parts = remoteBranch.split(separator: "/", maxSplits: 1).map(String.init)
-        guard parts.count == 2 else {
-            throw GitError(command: "push --delete", status: 1, stderr: "\(remoteBranch) is not a remote branch.")
+    /// A configured `remote.<name>.fetch` refspec entry from Git config.
+    struct RemoteFetchMapping: Equatable, Sendable {
+        let remote: String
+        let refspec: String
+    }
+
+    /// Parses `git config --null --get-regexp '^remote\..*\.fetch$'` output into fetch mappings.
+    static func parseRemoteFetchMappings(_ out: String) -> [RemoteFetchMapping] {
+        var result: [RemoteFetchMapping] = []
+        for record in out.split(separator: "\0", omittingEmptySubsequences: true) {
+            let text = String(record)
+            guard let nl = text.firstIndex(of: "\n") else { continue }
+            let key = String(text[..<nl])
+            let value = String(text[text.index(after: nl)...])
+            guard key.hasPrefix("remote."), key.hasSuffix(".fetch") else { continue }
+            let remoteStart = key.index(key.startIndex, offsetBy: "remote.".count)
+            let remoteEnd = key.index(key.endIndex, offsetBy: -".fetch".count)
+            guard remoteStart < remoteEnd else { continue }
+            let remote = String(key[remoteStart..<remoteEnd])
+            if !value.isEmpty {
+                result.append(RemoteFetchMapping(remote: remote, refspec: value))
+            }
         }
-        try await git.run(["push", parts[0], "--delete", parts[1]])
+        return result
     }
 
-    func createTag(_ name: String, at sha: String) async throws { try await git.run(["tag", name, sha]) }
+    func remoteFetchMappings() async throws -> [RemoteFetchMapping] {
+        let out = try await git.run(
+            ["config", "--null", "--get-regexp", "^remote\\..*\\.fetch$"],
+            allowedExitCodes: [0, 1]
+        )
+        return Self.parseRemoteFetchMappings(out)
+    }
+
+    /// Resolves a remote-tracking ref (`origin/feature/x`, `remotes/origin/feature/x`, or `refs/remotes/origin/feature/x`)
+    /// to its exact `(remote, branch)` deletion target using configured `remote.<name>.fetch` refspecs.
+    /// Respects negative refspecs (`^...`) and throws a clear error when no fetch mapping matches or when multiple
+    /// mappings match ambiguously.
+    static func resolveRemoteBranchDeletion(
+        _ remoteBranch: String,
+        fetchMappings: [RemoteFetchMapping]
+    ) throws -> (remote: String, branch: String) {
+        let fullTrackingRef: String
+        if remoteBranch.hasPrefix("refs/remotes/") {
+            fullTrackingRef = remoteBranch
+        } else if remoteBranch.hasPrefix("remotes/") {
+            fullTrackingRef = "refs/\(remoteBranch)"
+        } else {
+            fullTrackingRef = "refs/remotes/\(remoteBranch)"
+        }
+
+        // Collect negative refspecs per remote (`^refs/heads/...` or `^refs/remotes/...`) so excluded branches are ignored.
+        var negativeByRemote: [String: [String]] = [:]
+        for mapping in fetchMappings where mapping.refspec.hasPrefix("^") {
+            let pattern = String(mapping.refspec.dropFirst())
+            if !pattern.isEmpty {
+                negativeByRemote[mapping.remote, default: []].append(pattern)
+            }
+        }
+
+        func matchesPattern(_ value: String, pattern: String) -> Bool {
+            if let star = pattern.firstIndex(of: "*") {
+                let prefix = String(pattern[..<star])
+                let suffix = String(pattern[pattern.index(after: star)...])
+                guard !suffix.contains("*"),
+                      value.hasPrefix(prefix),
+                      value.hasSuffix(suffix),
+                      value.count >= prefix.count + suffix.count else { return false }
+                return true
+            }
+            return value == pattern
+        }
+
+        var matches: [(remote: String, branch: String)] = []
+        var seen = Set<String>()
+
+        for mapping in fetchMappings {
+            var spec = mapping.refspec
+            if spec.hasPrefix("^") { continue } // negative refspec handled above
+            if spec.hasPrefix("+") { spec.removeFirst() }
+            guard let colon = spec.firstIndex(of: ":") else { continue }
+            let src = String(spec[..<colon])
+            let dst = String(spec[spec.index(after: colon)...])
+            guard !src.isEmpty, !dst.isEmpty else { continue }
+
+            let resolvedSrc: String?
+            if let dstStar = dst.firstIndex(of: "*"), let srcStar = src.firstIndex(of: "*") {
+                // Standard single-wildcard refspec (e.g. +refs/heads/*:refs/remotes/origin/*)
+                let dstPrefix = String(dst[..<dstStar])
+                let dstSuffix = String(dst[dst.index(after: dstStar)...])
+                guard !dstSuffix.contains("*"), !src[src.index(after: srcStar)...].contains("*"),
+                      fullTrackingRef.hasPrefix(dstPrefix),
+                      fullTrackingRef.hasSuffix(dstSuffix),
+                      fullTrackingRef.count >= dstPrefix.count + dstSuffix.count else { continue }
+                let matchStart = fullTrackingRef.index(fullTrackingRef.startIndex, offsetBy: dstPrefix.count)
+                let matchEnd = fullTrackingRef.index(fullTrackingRef.endIndex, offsetBy: -dstSuffix.count)
+                let wildcard = String(fullTrackingRef[matchStart..<matchEnd])
+                guard !wildcard.isEmpty else { continue }
+                let srcPrefix = String(src[..<srcStar])
+                let srcSuffix = String(src[src.index(after: srcStar)...])
+                resolvedSrc = srcPrefix + wildcard + srcSuffix
+            } else if !dst.contains("*"), !src.contains("*") {
+                resolvedSrc = (dst == fullTrackingRef) ? src : nil
+            } else {
+                resolvedSrc = nil
+            }
+
+            guard let matchedSrc = resolvedSrc, matchedSrc.hasPrefix("refs/heads/") else { continue }
+            // Check if a negative refspec on this remote excludes the matched source or tracking destination.
+            let negatives = negativeByRemote[mapping.remote] ?? []
+            if negatives.contains(where: { matchesPattern(matchedSrc, pattern: $0) || matchesPattern(fullTrackingRef, pattern: $0) }) {
+                continue
+            }
+            let branch = String(matchedSrc.dropFirst("refs/heads/".count))
+            guard !branch.isEmpty else { continue }
+            let dedupeKey = "\(mapping.remote)\0\(branch)"
+            if seen.insert(dedupeKey).inserted {
+                matches.append((mapping.remote, branch))
+            }
+        }
+
+        if matches.isEmpty {
+            throw GitError(
+                command: "push --delete",
+                status: 1,
+                stderr: "Cannot delete '\(remoteBranch)': no configured remote fetch mapping matches '\(fullTrackingRef)'."
+            )
+        }
+        if matches.count > 1 {
+            let desc = matches
+                .sorted { $0.remote == $1.remote ? $0.branch < $1.branch : $0.remote < $1.remote }
+                .map { "\($0.remote) -> refs/heads/\($0.branch)" }
+                .joined(separator: ", ")
+            throw GitError(
+                command: "push --delete",
+                status: 1,
+                stderr: "Cannot delete '\(remoteBranch)': ambiguous remote fetch mappings (\(desc))."
+            )
+        }
+        return matches[0]
+    }
+
+    /// Deletes a branch on its remote (`remoteBranch` is the short ref name, e.g. `origin/feature/x`),
+    /// resolving the destination strictly from configured `remote.<name>.fetch` mappings.
+    func deleteRemoteBranch(_ remoteBranch: String) async throws {
+        let mappings = try await remoteFetchMappings()
+        let target = try Self.resolveRemoteBranchDeletion(remoteBranch, fetchMappings: mappings)
+        try await git.run(["push", "--delete", "--", target.remote, "refs/heads/\(target.branch)"])
+    }
+
+    func createTag(_ name: String, at sha: String) async throws {
+        try await git.run(["tag", "--end-of-options", name, sha])
+    }
 
     func pushTag(_ name: String) async throws {
         let remote = try await defaultRemote(for: nil)
-        try await git.run(["push", remote, "refs/tags/\(name)"])
+        try await git.run(["push", "--", remote, "refs/tags/\(name)"])
     }
 
     /// Deletes a tag locally and, optionally, on the remote (remote first, so a failure leaves the local tag intact).
@@ -1058,12 +1490,12 @@ struct GitRepository: Sendable {
         if alsoRemote {
             let remote = try await defaultRemote(for: nil)
             do {
-                try await git.run(["push", remote, "--delete", "refs/tags/\(name)"])
+                try await git.run(["push", "--delete", "--", remote, "refs/tags/\(name)"])
             } catch let e as GitError where e.stderr.contains("remote ref does not exist") {
                 // Never pushed: nothing to delete remotely.
             }
         }
-        try await git.run(["tag", "-d", name])
+        try await git.run(["tag", "-d", "--end-of-options", name])
     }
 
     // MARK: Remote operations
@@ -1188,7 +1620,7 @@ struct GitRepository: Sendable {
             return nil
         }
         let remote = try await defaultRemote(for: branch)
-        args += ["--set-upstream", remote, branch]
+        args += ["--set-upstream", "--", remote, branch]
         try await runRemote(args, progress: progress)
         return "\(remote)/\(branch)"
     }
@@ -1196,10 +1628,12 @@ struct GitRepository: Sendable {
     /// Pushes `branch` to `remote` and sets it as upstream (sidebar "Push (Set Upstream)").
     func push(setUpstream branch: String, progress: RemoteOpHandler? = nil) async throws {
         let remote = try await defaultRemote(for: branch)
-        try await runRemote(["push", "--set-upstream", remote, branch], progress: progress)
+        try await runRemote(["push", "--set-upstream", "--", remote, branch], progress: progress)
     }
 
-    func rebase(onto ref: String) async throws { try await git.run(["rebase", ref]) }
+    func rebase(onto ref: String) async throws {
+        try await git.run(["rebase", "--end-of-options", ref])
+    }
 
     /// `git rebase --onto <newBase> <upstream>`: replays the commits in `upstream..HEAD` on top of `newBase`.
     /// The current branch is rebased in place; passing `<branch>` would check it out first and break undo.
@@ -1207,17 +1641,19 @@ struct GitRepository: Sendable {
         guard try await currentBranch() != nil else {
             throw GitError(command: "rebase", status: 1, stderr: "HEAD is detached. Check out a branch before rebasing.")
         }
-        try await git.run(["rebase", "--onto", newBase, upstream])
+        try await git.run(["rebase", "--onto", newBase, "--end-of-options", upstream])
     }
 
-    func merge(_ ref: String) async throws { try await git.run(["merge", "--no-edit", ref]) }
+    func merge(_ ref: String) async throws {
+        try await git.run(["merge", "--no-edit", "--end-of-options", ref])
+    }
 
     /// `fastForwardOnly` refuses anything but a fast-forward; `noFastForward` always records a merge commit.
     func merge(_ ref: String, fastForwardOnly: Bool = false, noFastForward: Bool = false) async throws {
         var args = ["merge", "--no-edit"]
         if fastForwardOnly { args.append("--ff-only") }
         if noFastForward { args.append("--no-ff") }
-        try await git.run(args + [ref])
+        try await git.run(args + ["--end-of-options", ref])
     }
 
     /// Points a branch that isn't checked out at `sha`, only if it still points at `expected`: a branch that moved
@@ -1240,12 +1676,15 @@ struct GitRepository: Sendable {
     func push(branch: String, remote: String, progress: RemoteOpHandler? = nil) async throws {
         var args = ["push"]
         if try await upstream(of: branch) == nil { args.append("--set-upstream") }
-        try await runRemote(args + [remote, branch], progress: progress)
+        try await runRemote(args + ["--", remote, branch], progress: progress)
     }
     func mergeAbort() async throws { try await git.run(["merge", "--abort"]) }
-    func cherryPick(_ sha: String) async throws { try await git.run(["cherry-pick", sha]) }
-    func revert(_ sha: String) async throws { try await git.run(["revert", "--no-edit", sha]) }
-    func reset(to sha: String, mode: String = "--mixed") async throws { try await git.run(["reset", mode, sha]) }
+    func cherryPick(_ sha: String) async throws { try await git.run(["cherry-pick", "--end-of-options", sha]) }
+    func revert(_ sha: String) async throws { try await git.run(["revert", "--no-edit", "--end-of-options", sha]) }
+    func reset(to sha: String, mode: String = "--mixed") async throws {
+        let safeSHA = try await safeNonOptionRevision(sha, command: "reset")
+        try await git.run(["reset", mode, safeSHA])
+    }
 
     /// True when HEAD is already contained in some remote-tracking branch.
     func isHeadPublished() async throws -> Bool {
@@ -1255,15 +1694,30 @@ struct GitRepository: Sendable {
     }
 
     /// `git reset --soft HEAD~1`; returns the undone commit's message so it can be put back in the composer.
+    /// Merge commits are refused so second-parent ancestry is never silently flattened into the index.
     func undoLastCommit() async throws -> String {
         guard try await headSHA() != nil else {
             throw GitError(command: "reset", status: 1, stderr: "There is no commit to undo.")
         }
+        let revLine = try await git.run(["rev-list", "--parents", "-n", "1", "HEAD"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let parentCount = max(0, revLine.split(separator: " ").count - 1)
+        if parentCount > 1 {
+            throw GitError(
+                command: "reset",
+                status: 1,
+                stderr: "HEAD is a merge commit. Use Reset Current Branch from the Commit Graph to choose which parent to reset to."
+            )
+        }
         let message = try await git.run(["log", "-1", "--format=%B", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasParent = !(try await git.run(["rev-parse", "-q", "--verify", "HEAD~1"], allowedExitCodes: [0, 1]))
-            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasParent { try await git.run(["reset", "--soft", "HEAD~1"]) }
-        else { try await git.run(["update-ref", "-d", "HEAD"]) }      // root commit: leave the index intact
+        if parentCount == 1 {
+            try await git.run(["reset", "--soft", "HEAD~1"])
+        } else if let branch = try await currentBranch() {
+            // Root commit on a branch: delete the branch ref so HEAD returns to unborn while keeping the index staged.
+            try await git.run(["update-ref", "-d", "refs/heads/\(branch)"])
+        } else {
+            throw GitError(command: "reset", status: 1, stderr: "Cannot undo an initial commit while HEAD is detached.")
+        }
         return message
     }
 
@@ -1450,20 +1904,28 @@ struct GitRepository: Sendable {
 
     // MARK: - Merge conflicts
 
-    /// Info about the in-progress merge: (ours sha, theirs sha, merge message).
+    /// Info about the in-progress conflicted operation: (ours sha, theirs sha, operation message).
     func mergeHeads() async throws -> (ours: String?, theirs: String?, message: String?) {
         let ours = try await headSHA()
-        let theirs = try await git.run(["rev-parse", "-q", "--verify", "MERGE_HEAD"], allowedExitCodes: [0, 1, 128])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let gitDir = try await git.run(["rev-parse", "--git-dir"]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let gd = gitDir.hasPrefix("/") ? URL(fileURLWithPath: gitDir) : url.appendingPathComponent(gitDir)
-        let msg = try? String(contentsOf: gd.appendingPathComponent("MERGE_MSG"), encoding: .utf8)
-        return (ours, theirs.isEmpty ? nil : theirs, msg?.components(separatedBy: "\n").first)
+        var theirs: String? = nil
+        for candidate in ["MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
+            let resolved = try await git.run(["rev-parse", "-q", "--verify", candidate], allowedExitCodes: [0, 1, 128])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if Self.isHexOID(resolved) {
+                theirs = resolved
+                break
+            }
+        }
+        let gd = (try? await gitDirectories().gitDir) ?? url.appendingPathComponent(".git")
+        let msg = (try? String(contentsOf: gd.appendingPathComponent("MERGE_MSG"), encoding: .utf8))
+            ?? (try? String(contentsOf: gd.appendingPathComponent("rebase-merge/message"), encoding: .utf8))
+        return (ours, theirs, msg?.components(separatedBy: "\n").first)
     }
 
     /// Writes resolved content to the working tree and stages it.
-    func resolveConflict(path: String, content: String) async throws {
-        try Data(content.utf8).write(to: url.appendingPathComponent(path))
+    func resolveConflict(path: String, content: String, encoding: String.Encoding = .utf8) async throws {
+        let data = content.data(using: encoding) ?? Data(content.utf8)
+        try data.write(to: url.appendingPathComponent(path))
         try await git.run(["add", "--", path])
     }
 }

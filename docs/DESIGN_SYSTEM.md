@@ -59,12 +59,12 @@ System text styles map onto it: `caption`/`caption2` → micro, `subheadline` �
 | Group | Tokens |
 |-------|--------|
 | Lanes | `lanes`, `lane(i)` (wraps) |
-| Change | `addition`, `deletion`, `modification`, `conflict`, `mergeOurs`, `mergeTheirs`, `accent` |
-| Change tints | `additionBG`, `deletionBG`, `modificationBG`, `conflictBG`, `conflictBGStrong`, `mergeOursBG`, `mergeTheirsBG`, `mergeOursHeaderBG`, `mergeTheirsHeaderBG`, `resolvedBG` (adaptive: restrained in dark) |
+| Change | `addition`, `deletion`, `modification`, `conflict`, `mergeOurs`, `mergeTheirs`, `rebaseFixup`, `accent` |
+| Change tints | `additionBG`, `deletionBG`, `modificationBG`, `conflictBG`, `conflictBGStrong`, `mergeOursBG`, `mergeTheirsBG`, `mergeOursHeaderBG`, `mergeTheirsHeaderBG`, `resolvedBG`, `tagTint`, `tagBorder` (adaptive: restrained in dark) |
 | Syntax | `syntaxNSColor(_ token:)` (shared adaptive roles for every language; variables, operators, punctuation and plain text use the system label colour) |
 | Status | `info`, `positive`, `warning`, `critical` |
-| Drawn cells | `additionNS`, `deletionNS`, `modificationNS`, `conflictNS`, `nsColor(for: FileStatusCode)`: the same colours for CoreGraphics code |
-| Other | `onFill` (text on a solid fill), `surface` (clear), `color(for: FileStatusCode)` |
+| Drawn cells | `additionNS`, `deletionNS`, `modificationNS`, `conflictNS`, `findMatchNS`, `findCurrentMatchNS`, `nsColor(for: FileStatusCode)`: the same colours for CoreGraphics code |
+| Other | `onFill` (text on a solid fill), `surface` (clear), `glassRim` / `glassRimNS` (adaptive macOS 14–15 fallback border), `color(for: FileStatusCode)` |
 
 `accent` is the system accent colour (`Color.accentColor`); the app's AccentColor asset is empty on purpose, so never hard-code a brand hue.
 

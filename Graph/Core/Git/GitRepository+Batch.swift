@@ -52,13 +52,17 @@ extension GitRepository {
         return outcome
     }
 
-    /// Deletes remote branches (`origin/feature/x`) with one `git push <remote> --delete …` per remote.
-    /// Pushes to every remote even if one fails, then throws the first failure.
+    /// Deletes remote branches (`origin/feature/x`) with one `git push --delete -- <remote> …` per remote.
+    /// Resolves every branch strictly from configured `remote.<name>.fetch` mappings before pushing,
+    /// stopping with a clear error when any branch is unmapped or matches multiple remotes ambiguously.
     func deleteRemoteBranches(_ remoteBranches: [String]) async throws {
+        guard !remoteBranches.isEmpty else { return }
+        let mappings = try await remoteFetchMappings()
+        let grouped = try Self.groupRemoteDeletions(remoteBranches, fetchMappings: mappings)
         var firstError: Error?
-        for (remote, branches) in Self.groupByRemote(remoteBranches) {
+        for (remote, branches) in grouped {
             do {
-                _ = try await raw(["push", remote, "--delete"] + branches)
+                _ = try await raw(["push", "--delete", "--", remote] + branches.map { "refs/heads/\($0)" })
             } catch {
                 firstError = firstError ?? error
             }
@@ -66,26 +70,39 @@ extension GitRepository {
         if let firstError { throw firstError }
     }
 
-    /// `git tag -d a b c`, after one `git push <remote> --delete` for them all when `alsoRemote`.
+    /// Resolves and groups remote branch deletions by destination remote using configured fetch mappings.
+    static func groupRemoteDeletions(
+        _ remoteBranches: [String],
+        fetchMappings: [RemoteFetchMapping]
+    ) throws -> [(remote: String, branches: [String])] {
+        var groups: [String: [String]] = [:]
+        for name in remoteBranches {
+            let target = try resolveRemoteBranchDeletion(name, fetchMappings: fetchMappings)
+            groups[target.remote, default: []].append(target.branch)
+        }
+        return groups.keys.sorted().map { ($0, groups[$0] ?? []) }
+    }
+
+    /// `git tag -d --end-of-options a b c`, after one `git push --delete -- <remote>` for them all when `alsoRemote`.
     /// Tags that were never pushed are fine: the push still deletes the others.
     func deleteTags(_ names: [String], alsoRemote: Bool) async throws {
         guard !names.isEmpty else { return }
         if alsoRemote {
             let remote = try await defaultRemote(for: nil)
             do {
-                _ = try await raw(["push", remote, "--delete"] + names.map { "refs/tags/\($0)" })
+                _ = try await raw(["push", "--delete", "--", remote] + names.map { "refs/tags/\($0)" })
             } catch let e as GitError where Self.onlyMissingRemoteRefs(e.stderr) {
                 // Some were never pushed: nothing to delete there.
             }
         }
-        _ = try await raw(["tag", "-d"] + names)
+        _ = try await raw(["tag", "-d", "--end-of-options"] + names)
     }
 
-    /// One `git push <remote> refs/tags/a refs/tags/b …`.
+    /// One `git push -- <remote> refs/tags/a refs/tags/b …`.
     func pushTags(_ names: [String]) async throws {
         guard !names.isEmpty else { return }
         let remote = try await defaultRemote(for: nil)
-        _ = try await raw(["push", remote] + names.map { "refs/tags/\($0)" })
+        _ = try await raw(["push", "--", remote] + names.map { "refs/tags/\($0)" })
     }
 
     /// Recreates branches deleted together. Restores every one it can, then throws the first failure.
@@ -99,7 +116,7 @@ extension GitRepository {
 
     /// Local branches whose tip is reachable from `target`, so `git branch -d` deletes them without losing commits.
     func mergedLocalBranches(into target: String = "HEAD") async throws -> Set<String> {
-        let out = try await raw(["branch", "--merged", target, "--format=%(refname:short)"])
+        let out = try await raw(["branch", "--format=%(refname:short)", "--merged", target])
         return Set(out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
     }
 
@@ -107,10 +124,12 @@ extension GitRepository {
     /// remote's HEAD points at. On a feature branch, `main` is "merged into HEAD" too.
     func protectedBranchNames() async -> Set<String> {
         var names = Self.conventionalLongLivedBranches
+        let knownRemotes = (try? await remotes()) ?? []
         let out = (try? await raw(["for-each-ref", "--format=%(symref:short)", "refs/remotes"])) ?? ""
         for target in out.split(separator: "\n") {
-            let parts = target.split(separator: "/", maxSplits: 1)
-            if parts.count == 2 { names.insert(String(parts[1])) }
+            if let split = Self.splitRemoteBranch(String(target), knownRemotes: knownRemotes) {
+                names.insert(split.branch)
+            }
         }
         return names
     }
@@ -129,12 +148,11 @@ extension GitRepository {
     }
 
     /// `["origin/a", "origin/b/c", "fork/a"]` → `[("fork", ["a"]), ("origin", ["a", "b/c"])]`.
-    static func groupByRemote(_ remoteBranches: [String]) -> [(remote: String, branches: [String])] {
+    static func groupByRemote(_ remoteBranches: [String], knownRemotes: [String] = []) -> [(remote: String, branches: [String])] {
         var groups: [String: [String]] = [:]
         for name in remoteBranches {
-            let parts = name.split(separator: "/", maxSplits: 1).map(String.init)
-            guard parts.count == 2 else { continue }
-            groups[parts[0], default: []].append(parts[1])
+            guard let split = splitRemoteBranch(name, knownRemotes: knownRemotes) else { continue }
+            groups[split.remote, default: []].append(split.branch)
         }
         return groups.keys.sorted().map { ($0, groups[$0] ?? []) }
     }

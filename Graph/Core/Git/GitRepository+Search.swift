@@ -10,12 +10,14 @@ extension GitRepository {
     ) async throws -> [Commit] {
         guard query.isActive else { return [] }
 
+        let hasHead = (try? await headSHA()) != nil
+
         // In Quick full-history mode with text, combine `--grep`, `--author`, and optional SHA prefix matches.
         if query.mode == .quick && !query.trimmedText.isEmpty {
-            return try await searchQuickFullHistory(query, ref: ref, includeRemotes: includeRemotes)
+            return try await searchQuickFullHistory(query, ref: ref, includeRemotes: includeRemotes, includeHead: hasHead)
         }
 
-        let args = query.gitLogArguments(ref: ref, includeRemotes: includeRemotes)
+        let args = query.gitLogArguments(ref: ref, includeRemotes: includeRemotes, includeHead: hasHead)
         do {
             let out = try await rawCancellable(args, timeout: 60)
             return Self.parseLog(out)
@@ -27,11 +29,12 @@ extension GitRepository {
     private func searchQuickFullHistory(
         _ query: HistorySearchQuery,
         ref: String?,
-        includeRemotes: Bool
+        includeRemotes: Bool,
+        includeHead: Bool
     ) async throws -> [Commit] {
-        let grepArgs = query.gitLogArguments(ref: ref, includeRemotes: includeRemotes, quickOverrideFlag: "--grep")
+        let grepArgs = query.gitLogArguments(ref: ref, includeRemotes: includeRemotes, includeHead: includeHead, quickOverrideFlag: "--grep")
         let authorArgs = query.trimmedAuthor.isEmpty
-            ? query.gitLogArguments(ref: ref, includeRemotes: includeRemotes, quickOverrideFlag: "--author")
+            ? query.gitLogArguments(ref: ref, includeRemotes: includeRemotes, includeHead: includeHead, quickOverrideFlag: "--author")
             : nil
 
         async let grepTask: [Commit] = runSearchPass(grepArgs)
@@ -87,6 +90,8 @@ extension GitRepository {
 
     private func isEmptyHistoryError(_ error: GitError) -> Bool {
         let lower = error.stderr.lowercased()
-        return lower.contains("does not have any commits yet") || lower.contains("bad default revision")
+        return lower.contains("does not have any commits yet")
+            || lower.contains("bad default revision")
+            || lower.contains("unknown revision or path not in the working tree")
     }
 }

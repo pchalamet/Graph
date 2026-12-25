@@ -37,6 +37,9 @@ final class MergeResolverModel {
 
     var confirmAbort = false
     private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var syntaxCache: [String: MergeFileSyntax] = [:]
+    @ObservationIgnored private var syntaxTask: Task<Void, Never>?
+    @ObservationIgnored private var syntaxGeneration = 0
 
     init(store: RepositoryStore) { self.store = store }
 
@@ -59,7 +62,7 @@ final class MergeResolverModel {
 
     func sync() {
         let paths = Set(conflictPaths)
-        for p in sessions.keys where !paths.contains(p) { sessions[p] = nil }
+        for p in sessions.keys where !paths.contains(p) { sessions[p] = nil; syntaxCache[p] = nil }
         for p in loadErrors.keys where !paths.contains(p) { loadErrors[p] = nil }
         if selectedPath == nil || !paths.contains(selectedPath!) {
             selectedPath = conflictPaths.first
@@ -73,6 +76,8 @@ final class MergeResolverModel {
     func reloadAll() {
         sessions = [:]
         loadErrors = [:]
+        syntaxCache = [:]
+        syntaxTask?.cancel()
         isEditing = false
         loadMissing()
         Task { await loadHeader() }
@@ -146,11 +151,38 @@ final class MergeResolverModel {
     }
 
     func relayout(resetCurrent: Bool = false) {
-        guard let s = session else { layout = .empty; return }
-        layout = MergeLayout.build(s)
+        guard let path = selectedPath, let s = session else { layout = .empty; return }
+        var cached = syntaxCache[path]
+        if cached == nil, let hit = MergeFileSyntax.cached(for: s) {
+            syntaxCache[path] = hit
+            cached = hit
+        }
+        layout = MergeLayout.build(s, syntax: cached)
+        if cached == nil {
+            scheduleSyntaxHighlight(for: s)
+        }
         if resetCurrent || !s.hunks.contains(where: { $0.id == currentHunk }) {
             currentHunk = s.hunks.first(where: { s.resolution($0.id) == .unresolved })?.id ?? s.hunks.first?.id ?? 0
             requestScroll(toHunk: currentHunk)
+        }
+    }
+
+    private func scheduleSyntaxHighlight(for session: MergeFileSession) {
+        guard SyntaxSettings.isEnabled else { return }
+        syntaxTask?.cancel()
+        syntaxGeneration &+= 1
+        let version = syntaxGeneration
+        let path = session.path
+        syntaxTask = Task { [weak self] in
+            let worker = Task.detached(priority: .userInitiated) { MergeFileSyntax.compute(for: session) }
+            let computed = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard let self, version == self.syntaxGeneration, !Task.isCancelled else { return }
+            if let computed {
+                self.syntaxCache[path] = computed
+                if self.selectedPath == path, let current = self.sessions[path] {
+                    self.layout = MergeLayout.build(current, syntax: computed)
+                }
+            }
         }
     }
 
@@ -237,6 +269,7 @@ final class MergeResolverModel {
         guard isEditing, let path = selectedPath, var s = sessions[path], editText != editBaseline else { return }
         s.applyManualEdit(editText)
         sessions[path] = s
+        syntaxCache[path] = nil
         relayout(resetCurrent: true)
     }
 
@@ -244,6 +277,7 @@ final class MergeResolverModel {
         guard let path = selectedPath, var s = sessions[path] else { return }
         s.reset()
         sessions[path] = s
+        syntaxCache[path] = nil
         isEditing = false
         relayout(resetCurrent: true)
     }

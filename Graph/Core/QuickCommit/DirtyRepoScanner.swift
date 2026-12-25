@@ -135,8 +135,10 @@ enum DirtyRepoScanner {
             }
         }
 
-        // Deletions or staged-only edits update `.git/index` even when the deleted file is gone from disk.
-        let indexURL = repoRoot.appendingPathComponent(".git/index")
+        // Deletions or staged-only edits update `<gitDir>/index` even when the deleted file is gone from disk
+        // (supports linked worktrees and submodules whose `.git` entry is a `gitdir:` file).
+        let gitDir = GitRepository.fastGitDirectories(for: repoRoot)?.gitDir ?? repoRoot.appendingPathComponent(".git")
+        let indexURL = gitDir.appendingPathComponent("index")
         if let indexDate = (try? indexURL.resourceValues(forKeys: keys))?.contentModificationDate,
            (!status.staged.isEmpty || newest == .distantPast),
            indexDate > newest {

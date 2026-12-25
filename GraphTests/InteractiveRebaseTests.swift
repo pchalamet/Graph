@@ -146,4 +146,82 @@ final class InteractiveRebaseTests: XCTestCase {
         let dirs = try await t.repo.gitDirectories()
         XCTAssertFalse(FileManager.default.fileExists(atPath: dirs.gitDir.appendingPathComponent("graph-rebase-msgs").path))
     }
+
+    func testSkippingConflictedRewordDoesNotOverwriteOntoCommit() async throws {
+        let t = try await TempRepo(initialFiles: ["shared.txt": "onto-line\n"])
+        let rawOnto = try await t.repo.headSHA()
+        let ontoSHA = try XCTUnwrap(rawOnto)
+        let rawOntoSubject = try await t.repo.commit(ontoSHA)?.subject
+        let ontoSubject = try XCTUnwrap(rawOntoSubject)
+
+        try t.write("shared.txt", "c1-line\n"); try await t.commitAll("c1")
+        try t.write("shared.txt", "c2-line\n"); try await t.commitAll("c2")
+        try t.write("clean.txt", "ok\n"); try await t.commitAll("c3")
+
+        let commits = try await t.repo.rebaseableCommits(onto: ontoSHA)
+        var entries = commits.map { RebaseEntry(commit: $0) }
+        // Put c2 first (conflicts against onto-line) and mark it `.reword`; drop c1; keep c3.
+        entries = [entries[1], entries[0], entries[2]]
+        entries[0].action = .reword
+        entries[0].editedMessage = "SHOULD NOT OVERWRITE ONTO"
+        entries[1].action = .drop
+
+        do {
+            try await t.repo.runInteractiveRebase(InteractiveRebasePlan(onto: ontoSHA, entries: entries))
+            XCTFail("Expected conflict on c2")
+        } catch {}
+
+        let currentOp1 = try await t.repo.currentOperation()
+        XCTAssertEqual(currentOp1, .rebase)
+        // User clicks Skip on the conflicted reword commit.
+        try await t.repo.skipOperation(.rebase)
+        let currentOp2 = try await t.repo.currentOperation()
+        XCTAssertNil(currentOp2)
+
+        // `onto` commit must retain its exact SHA and message, and `c3` must sit cleanly on top of `onto`.
+        let rawOntoAfter = try await t.repo.commit(ontoSHA)
+        let ontoAfter = try XCTUnwrap(rawOntoAfter)
+        XCTAssertEqual(ontoAfter.subject, ontoSubject)
+        let rebased = try await t.repo.rebaseableCommits(onto: ontoSHA)
+        XCTAssertEqual(rebased.map(\.subject), ["c3"])
+    }
+
+    func testRewordAndSquashSurfaceAmendFailureInsteadOfReportingSuccess() async throws {
+        for action in [RebaseAction.reword, RebaseAction.squash] {
+            let t = try await TempRepo(initialFiles: ["a.txt": "base\n"])
+            let rawBase = try await t.repo.headSHA()
+            let base = try XCTUnwrap(rawBase)
+            try t.write("a.txt", "c1\n"); try await t.commitAll("first commit")
+            try t.write("a.txt", "c2\n"); try await t.commitAll("second commit")
+
+            // Install a prepare-commit-msg hook that fails (not skipped by `--no-verify`).
+            let dirs = try await t.repo.gitDirectories()
+            let hooksDir = dirs.gitDir.appendingPathComponent("hooks", isDirectory: true)
+            try FileManager.default.createDirectory(at: hooksDir, withIntermediateDirectories: true)
+            let hook = hooksDir.appendingPathComponent("prepare-commit-msg")
+            try "#!/bin/sh\necho 'rejected by hook' >&2\nexit 1\n".write(to: hook, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+
+            let commits = try await t.repo.rebaseableCommits(onto: base)
+            var entries = commits.map { RebaseEntry(commit: $0) }
+            if action == .reword {
+                entries[0].action = .reword
+                entries[0].editedMessage = "updated first message"
+            } else {
+                entries[1].action = .squash
+                entries[1].editedMessage = "squashed message"
+            }
+
+            do {
+                try await t.repo.runInteractiveRebase(InteractiveRebasePlan(onto: base, entries: entries))
+                XCTFail("Expected interactive rebase \(action) to fail when amend is rejected by hook")
+            } catch is GitError {
+                // Expected failure surfaced to Git and caller.
+            }
+
+            let op = try await t.repo.currentOperation()
+            XCTAssertEqual(op, .rebase, "Rebase should remain paused on failed \(action) amend instead of succeeding silently")
+            try await t.repo.abortOperation(.rebase)
+        }
+    }
 }

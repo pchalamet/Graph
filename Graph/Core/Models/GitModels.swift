@@ -31,12 +31,15 @@ struct GitRef: Identifiable, Hashable, Sendable {
     var behind: Int = 0
     /// Folder of the worktree that has this local branch checked out, this one included.
     var worktreePath: String? = nil
+    /// Resolved remote name when known (handles remotes whose name contains `/`).
+    var explicitRemoteName: String? = nil
 
     /// A worktree other than this one holds the branch, so git refuses to check it out or delete it here.
     var isCheckedOutElsewhere: Bool { kind == .localBranch && !isCurrent && worktreePath != nil }
 
     var remoteName: String? {
         guard kind == .remoteBranch else { return nil }
+        if let explicitRemoteName, !explicitRemoteName.isEmpty { return explicitRemoteName }
         return name.split(separator: "/").first.map(String.init)
     }
 }
@@ -267,11 +270,18 @@ enum DiffSource: Hashable, Sendable, Codable {
     case staged(path: String)               // HEAD → index
     case commit(sha: String, path: String)  // sha^ → sha
     case compare(a: String, b: String, path: String, oldPath: String? = nil)
+    case snapshots(a: DiffSide, b: DiffSide)
 
     var path: String {
         switch self {
         case .workingTree(let p), .staged(let p), .commit(_, let p), .compare(_, _, let p, _): p
+        case .snapshots(_, let b): b.path
         }
+    }
+
+    var isObjectSnapshot: Bool {
+        if case .snapshots = self { return true }
+        return false
     }
 }
 

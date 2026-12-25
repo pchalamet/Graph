@@ -6,6 +6,7 @@ struct CompareWindow: View {
     let request: CompareRequest
     @State private var model: CompareViewModel
     @State private var findToken = 0
+    @State private var isFindPresented = false
     @FocusState private var filterFocused: Bool
 
     init(request: CompareRequest) {
@@ -26,6 +27,14 @@ struct CompareWindow: View {
         .task { model.reload() }
         .onDisappear { model.cancel() }
         .onChange(of: request) { _, next in model.apply(request: next) }
+        .onChange(of: model.selectedPath) { _, _ in isFindPresented = false }
+        .escapeToClose {
+            if isFindPresented {
+                isFindPresented = false
+            } else {
+                dismiss()
+            }
+        }
         .background {
             Button("") { findToken &+= 1 }
                 .keyboardShortcut("f", modifiers: .command)
@@ -153,8 +162,8 @@ struct CompareWindow: View {
                         .appFont(.control)
                         .focused($filterFocused)
                         .onKeyPress(.escape) {
-                            if model.filterText.isEmpty { dismiss() }
-                            else { model.filterText = "" }
+                            guard !model.filterText.isEmpty else { return .ignored }
+                            model.filterText = ""
                             return .handled
                         }
                     if !model.filterText.isEmpty {
@@ -228,7 +237,8 @@ struct CompareWindow: View {
                 repo: model.repo,
                 source: source,
                 refreshToken: "\(model.resolvedBaseRef)|\(model.targetRef)|\(file.path)",
-                findTriggerToken: findToken
+                findTriggerToken: findToken,
+                isFindPresented: $isFindPresented
             )
             .id("\(model.resolvedBaseRef)|\(model.targetRef)|\(file.path)")
         } else if model.isLoading {

@@ -95,6 +95,7 @@ struct GeneralSettingsView: View {
                 showTabBar = WorkspaceSettings.showTabBarDefault
                 showMenuBar = QuickCommitSettings.showMenuBarDefault
                 loadAvatars = true
+                launcher.setShortcutTerminal(nil)
                 quickCommit.reloadMenuBar()
             }
         }
@@ -129,6 +130,7 @@ struct GeneralSettingsView: View {
             && showTabBar == WorkspaceSettings.showTabBarDefault
             && showMenuBar == QuickCommitSettings.showMenuBarDefault
             && loadAvatars
+            && launcher.shortcutTerminalPath == nil
     }
 
     private var commandLineSection: some View {

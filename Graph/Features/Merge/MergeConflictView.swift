@@ -5,6 +5,7 @@ struct MergeConflictView: View {
     @Bindable var store: RepositoryStore
     @State private var model: MergeResolverModel
     @State private var showAbortConfirm = false
+    @State private var showFileList = true
 
     init(store: RepositoryStore, model: MergeResolverModel? = nil) {
         self.store = store
@@ -19,6 +20,7 @@ struct MergeConflictView: View {
                 resolver
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { model.sync() }
         .onChange(of: model.conflictPaths) { _, _ in model.sync() }
         .confirmationDialog("Abort the merge?", isPresented: $showAbortConfirm, titleVisibility: .visible) {
@@ -47,6 +49,14 @@ struct MergeConflictView: View {
         } actions: {
             GlassGroup(spacing: Spacing.m) {
                 HStack(spacing: Spacing.m) {
+                    if store.status.operation != nil {
+                        Button("Changes Made While Resolving…", systemImage: "doc.text.magnifyingglass") {
+                            store.presentMergeReview(.resolutionChanges)
+                        }
+                        .glassButtonStyle()
+                        .controlSize(.large)
+                        .pointingHandCursor()
+                    }
                     Button("Abort Merge…", role: .destructive) { showAbortConfirm = true }
                         .glassButtonStyle()
                         .controlSize(.large)
@@ -81,43 +91,71 @@ struct MergeConflictView: View {
     // MARK: Main layout
 
     private var resolver: some View {
-        HStack(spacing: 0) {
-            MergeFileList(model: model)
-                .frame(width: 220)
-            Divider()
-            VStack(spacing: 0) {
-                MergeTopBar(model: model)
-                MergeHeaderCards(header: model.header, fileLevelTitle: model.session?.fileLevel?.title)
+        GeometryReader { geo in
+            let totalWidth = max(360, geo.size.width)
+            let fileListW: CGFloat = showFileList ? (totalWidth >= 1020 ? 220 : (totalWidth >= 820 ? 196 : 168)) : 0
+            let resolverW = max(320, totalWidth - (showFileList ? fileListW + 1 : 0))
+            let conn: CGFloat = resolverW < 680 ? 36 : MergeMetrics.connector
+            let colW = max(80, floor((resolverW - 2 * conn) / 3))
+
+            HStack(spacing: 0) {
+                if showFileList {
+                    MergeFileList(model: model)
+                        .frame(width: fileListW)
+                    Divider()
+                }
+                VStack(spacing: 0) {
+                    MergeTopBar(
+                        model: model,
+                        availableWidth: resolverW,
+                        showFileList: $showFileList,
+                        canReviewResolution: store.status.operation != nil,
+                        openResolutionReview: { store.presentMergeReview(.resolutionChanges) }
+                    )
+                    MergeHeaderCards(
+                        header: model.header,
+                        fileLevelTitle: model.session?.fileLevel?.title,
+                        availableWidth: resolverW
+                    )
                     .equatable()
-                    .padding(.horizontal, 14).padding(.bottom, 10)
-                panes
-                Divider()
-                MergeBottomBar(model: model, showAbortConfirm: $showAbortConfirm)
+                    .padding(.horizontal, resolverW < 680 ? Spacing.m : Spacing.xxl)
+                    .padding(.bottom, Spacing.l)
+                    Divider()
+                    panes(colW: colW, conn: conn, resolverW: resolverW)
+                    Divider()
+                    MergeBottomBar(
+                        model: model,
+                        showAbortConfirm: $showAbortConfirm,
+                        availableWidth: resolverW
+                    )
+                }
+                .frame(width: resolverW, height: geo.size.height, alignment: .topLeading)
+                .clipped()
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
     }
 
-    private var panes: some View {
-        GeometryReader { geo in
-            let conn = MergeMetrics.connector
-            let colW = max((geo.size.width - 2 * conn) / 3, 80)
-            VStack(spacing: 0) {
-                MergeBreadcrumbs(model: model, colW: colW, conn: conn)
-                Divider()
-                if let s = model.session {
-                    if model.isEditing {
-                        MergeEditPanes(model: model, session: s, colW: colW, conn: conn)
-                    } else {
-                        MergeRowsScroll(model: model, colW: colW, conn: conn)
-                    }
-                } else if let path = model.selectedPath, let err = model.loadErrors[path] {
-                    ContentUnavailableView("Couldn't load \(path)", systemImage: "exclamationmark.triangle", description: Text(err))
+    private func panes(colW: CGFloat, conn: CGFloat, resolverW: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            MergeBreadcrumbs(model: model, colW: colW, conn: conn)
+            Divider()
+            if let s = model.session {
+                if model.isEditing {
+                    MergeEditPanes(model: model, session: s, colW: colW, conn: conn)
                 } else {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    MergeRowsScroll(model: model, colW: colW, conn: conn)
                 }
+            } else if let path = model.selectedPath, let err = model.loadErrors[path] {
+                ContentUnavailableView("Couldn't load \(path)", systemImage: "exclamationmark.triangle", description: Text(err))
+            } else {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .frame(width: resolverW, alignment: .topLeading)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(Palette.surface)
+        .clipped()
     }
 }
 
@@ -131,21 +169,64 @@ enum MergeMetrics {
 
 private struct MergeTopBar: View {
     let model: MergeResolverModel
+    let availableWidth: CGFloat
+    @Binding var showFileList: Bool
+    let canReviewResolution: Bool
+    let openResolutionReview: () -> Void
+
+    private var compactStats: Bool { availableWidth < 820 }
+    private var compactReviewButton: Bool { availableWidth < 940 }
+    private var iconOnlyReviewButton: Bool { availableWidth < 680 }
 
     private var title: String {
         guard let s = model.session else { return model.selectedPath.map { ($0 as NSString).lastPathComponent } ?? "Conflicts" }
         let l = model.layout
         let name = (s.path as NSString).lastPathComponent
+        if compactStats {
+            return "\(name) · +\(l.additions) −\(l.deletions) ~\(l.changes) · \(s.hunks.count) conflict\(s.hunks.count == 1 ? "" : "s")"
+        }
         return "\(name) — \(l.additions) Additions, \(l.deletions) Deletions, \(l.changes) Changes, \(s.hunks.count) Conflicts"
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(title).appFont(.body, .bold).lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            statusCapsule.fixedSize()
+        HStack(spacing: Spacing.m) {
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) { showFileList.toggle() }
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .foregroundStyle(showFileList ? Palette.accent : .secondary)
+            }
+            .glassButtonStyle()
+            .controlSize(.small)
+            .pointingHandCursor()
+            .help(showFileList ? "Hide conflicted files sidebar" : "Show conflicted files sidebar")
+
+            Text(title)
+                .appFont(.body, .bold)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+            if canReviewResolution {
+                Button(action: openResolutionReview) {
+                    if iconOnlyReviewButton {
+                        Image(systemName: "doc.text.magnifyingglass")
+                    } else {
+                        Label(compactReviewButton ? "Resolution Diff…" : "Changes Made While Resolving…",
+                              systemImage: "doc.text.magnifyingglass")
+                            .lineLimit(1)
+                    }
+                }
+                .glassButtonStyle()
+                .controlSize(.small)
+                .pointingHandCursor()
+                .help("Inspect changes made while resolving against AUTO_MERGE")
+            }
+
+            statusCapsule
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, availableWidth < 680 ? Spacing.m : Spacing.huge)
+        .padding(.vertical, Spacing.l)
     }
 
     /// The glass stays constant; "all resolved" is a cheap tint laid over it. Swapping the glass tint
@@ -153,32 +234,37 @@ private struct MergeTopBar: View {
     private var statusCapsule: some View {
         let n = model.totalUnresolved
         let done = n == 0
-        return HStack(spacing: 8) {
-            Text(done ? "All Conflicts Resolved" : "\(n) Unresolved Conflict\(n == 1 ? "" : "s")")
-                .appFont(.body, .semibold)
+        let labelText: String = if done {
+            availableWidth < 700 ? "Resolved" : "All Conflicts Resolved"
+        } else {
+            availableWidth < 700 ? "\(n) Unresolved" : "\(n) Unresolved Conflict\(n == 1 ? "" : "s")"
+        }
+        return HStack(spacing: Spacing.s) {
+            Text(labelText)
+                .appFont(availableWidth < 700 ? .control : .body, .semibold)
+                .lineLimit(1)
             Image(systemName: done ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(done ? Palette.addition : Palette.conflict)
         }
-        .padding(.horizontal, 16).padding(.vertical, 7)
+        .padding(.horizontal, availableWidth < 700 ? Spacing.l : Spacing.huge)
+        .padding(.vertical, 6)
         .glassCapsule()
         .overlay { Capsule().fill(Palette.addition.opacity(done ? 0.2 : 0)).allowsHitTesting(false) }
+        .fixedSize()
     }
 }
 
 // MARK: - Bottom bar
 
-private struct BarWidthKey: PreferenceKey {
-    static let defaultValue: CGFloat = .infinity
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
 private struct MergeBottomBar: View {
     let model: MergeResolverModel
     @Binding var showAbortConfirm: Bool
-    /// Below this width the file actions drop their text labels. (Replaces `ViewThatFits`, which re-measured two
-    /// copies of every glass button on each update — ~250ms per conflict action.)
-    @State private var compact = false
-    private static let compactBelow: CGFloat = 1160
+    let availableWidth: CGFloat
+
+    private var fullActionLabels: Bool { availableWidth >= 1040 }
+    private var showPrimaryText: Bool { availableWidth >= 760 }
+    private var compactCounter: Bool { availableWidth < 800 }
+    private var tightSpacing: Bool { availableWidth < 680 }
 
     var body: some View {
         let s = model.session
@@ -186,14 +272,21 @@ private struct MergeBottomBar: View {
         let idx = (model.hunkIndex ?? 0) + 1
         let currentRes = s?.resolution(model.currentHunk) ?? .unresolved
         let fileLevel = s?.fileLevel != nil
-        return HStack(spacing: 12) {
-            HStack(spacing: 8) {
+
+        return HStack(spacing: tightSpacing ? Spacing.s : Spacing.xl) {
+            HStack(spacing: tightSpacing ? Spacing.xs : Spacing.m) {
                 if count > 0 {
-                    Text("Conflict \(idx) of \(count)").appFont(.control, .medium)
+                    Text(compactCounter ? "\(idx)/\(count)" : "Conflict \(idx) of \(count)")
+                        .appFont(.control, .medium)
+                        .monospacedDigit()
+                        .lineLimit(1)
                     Image(systemName: currentRes == .unresolved ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(currentRes == .unresolved ? Palette.conflict : Palette.addition)
                 } else {
-                    Text(s == nil ? "Loading…" : "No conflict markers").appFont(.control).foregroundStyle(.secondary)
+                    Text(s == nil ? "Loading…" : (compactCounter ? "None" : "No conflict markers"))
+                        .appFont(.control)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 GlassGroup(spacing: 4) {
                     HStack(spacing: 2) {
@@ -210,13 +303,13 @@ private struct MergeBottomBar: View {
                     .disabled(count < 2 || model.isEditing)
                 }
             }
-            .frame(minWidth: 190, alignment: .leading)
+            .fixedSize(horizontal: true, vertical: false)
 
-            Spacer(minLength: 0)
+            Spacer(minLength: Spacing.xs)
 
-            GlassGroup(spacing: 6) {
+            GlassGroup(spacing: tightSpacing ? 3 : 6) {
                 let actionsEnabled = count > 0 && !model.isEditing
-                HStack(spacing: 6) {
+                HStack(spacing: tightSpacing ? 3 : 6) {
                     resolveButton(.ours, "Take A (ours) (⌃1)", current: currentRes, enabled: actionsEnabled) { Image(systemName: "a.square.fill") }
                         .keyboardShortcut("1", modifiers: .control)
                     resolveButton(.theirs, "Take B (theirs) (⌃2)", current: currentRes, enabled: actionsEnabled) { Image(systemName: "b.square.fill") }
@@ -242,39 +335,44 @@ private struct MergeBottomBar: View {
                 .disabled(count == 0 || model.isEditing)
             }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: Spacing.xs)
 
-            if compact {
-                fileActions.labelStyle(.iconOnly).fixedSize()
-            } else {
-                fileActions.labelStyle(.titleAndIcon).fixedSize()
-            }
+            fileActions
+                .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .controlSize(tightSpacing ? .small : .regular)
+        .padding(.horizontal, tightSpacing ? Spacing.m : Spacing.xxl)
+        .padding(.vertical, Spacing.l)
+        .frame(width: availableWidth)
         .background(Palette.surface)
-        .background(GeometryReader { Color.clear.preference(key: BarWidthKey.self, value: $0.size.width) })
-        .onPreferenceChange(BarWidthKey.self) { w in
-            let c = w < Self.compactBelow
-            if c != compact { compact = c }
-        }
+        .clipped()
     }
 
     @ViewBuilder
     private var fileActions: some View {
         let s = model.session
         let fileLevel = s?.fileLevel != nil
-        GlassGroup(spacing: Spacing.m) {
-            HStack(spacing: Spacing.m) {
+        let compact = !fullActionLabels
+        GlassGroup(spacing: compact ? Spacing.xs : Spacing.m) {
+            HStack(spacing: compact ? Spacing.xs : Spacing.m) {
                 if s?.edited == true {
-                    Button { model.resetResult() } label: { Label("Reset", systemImage: "arrow.counterclockwise") }
-                        .help("Discard manual edits and reload the conflict from the working tree")
-                        .glassButtonStyle()
-                        .pointingHandCursor()
+                    Button { model.resetResult() } label: {
+                        if compact { Image(systemName: "arrow.counterclockwise") }
+                        else { Label("Reset", systemImage: "arrow.counterclockwise").lineLimit(1) }
+                    }
+                    .help("Discard manual edits and reload the conflict from the working tree")
+                    .glassButtonStyle()
+                    .pointingHandCursor()
                 }
-                resolveAllMenu
+                resolveAllMenu(compact: compact)
 
                 Button { model.toggleEdit() } label: {
-                    Label(model.isEditing ? "Done Editing" : "Edit Result", systemImage: model.isEditing ? "checkmark" : "pencil")
+                    if compact {
+                        Image(systemName: model.isEditing ? "checkmark" : "pencil")
+                    } else {
+                        Label(model.isEditing ? "Done Editing" : "Edit Result",
+                              systemImage: model.isEditing ? "checkmark" : "pencil").lineLimit(1)
+                    }
                 }
                 .help("Edit the merged result as plain text (⌘E)")
                 .keyboardShortcut("e", modifiers: .command)
@@ -283,7 +381,12 @@ private struct MergeBottomBar: View {
                 .pointingHandCursor(s != nil && !fileLevel)
 
                 Button { Task { await model.markResolved() } } label: {
-                    Label("Mark as Resolved", systemImage: "checkmark.circle")
+                    if showPrimaryText {
+                        Label(fullActionLabels ? "Mark as Resolved" : "Mark Resolved",
+                              systemImage: "checkmark.circle").lineLimit(1)
+                    } else {
+                        Image(systemName: "checkmark.circle")
+                    }
                 }
                 .help("Write the result and stage \(model.selectedPath ?? "the file") (⌘↩)")
                 .keyboardShortcut(.return, modifiers: .command)
@@ -292,7 +395,11 @@ private struct MergeBottomBar: View {
                 .pointingHandCursor(model.canMarkResolved)
 
                 Button(role: .destructive) { showAbortConfirm = true } label: {
-                    Label("Abort Merge", systemImage: "xmark.octagon")
+                    if compact {
+                        Image(systemName: "xmark.octagon")
+                    } else {
+                        Label("Abort Merge", systemImage: "xmark.octagon").lineLimit(1)
+                    }
                 }
                 .help("Abort the merge and discard all resolutions")
                 .glassButtonStyle()
@@ -302,7 +409,7 @@ private struct MergeBottomBar: View {
     }
 
     /// Native menu: bulk resolve the remaining hunks of this file or of every loaded file, then stage them.
-    private var resolveAllMenu: some View {
+    private func resolveAllMenu(compact: Bool) -> some View {
         Menu {
             Section("This file") {
                 Button("Take A for Remaining Conflicts") { model.resolveRemaining(as: .ours) }
@@ -319,8 +426,12 @@ private struct MergeBottomBar: View {
                     .disabled(model.readyFileCount == 0)
             }
         } label: {
-            GlassMenuLabel {
-                Label("Resolve All", systemImage: "checklist")
+            GlassMenuLabel(showIndicator: !compact, horizontalPadding: compact ? Spacing.m : Spacing.l) {
+                if compact {
+                    Image(systemName: "checklist")
+                } else {
+                    Label("Resolve All", systemImage: "checklist").lineLimit(1)
+                }
             }
         }
         .menuStyle(.button)
@@ -334,7 +445,7 @@ private struct MergeBottomBar: View {
 
     private func resolveButton<L: View>(_ r: ConflictResolution, _ help: String, current: ConflictResolution,
                                         enabled: Bool = true, @ViewBuilder label: () -> L) -> some View {
-        Button { model.resolve(as: r) } label: { label().frame(minWidth: 22) }
+        Button { model.resolve(as: r) } label: { label().frame(minWidth: tightSpacing ? 18 : 22) }
             .help(help)
             .glassButtonStyle()
             .disabled(!enabled)
@@ -356,7 +467,7 @@ private struct MergeFileList: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Conflicted Files").appFont(.control, .semibold).foregroundStyle(.secondary)
+                Text("Conflicted Files").appFont(.control, .semibold).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 Button { model.reloadAll() } label: {
                     Image(systemName: "arrow.clockwise")
@@ -395,7 +506,7 @@ private struct MergeFileList: View {
                     .foregroundStyle(resolved ? Palette.addition : Palette.conflict)
                     .appFont(.body)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(name).appFont(.row, .medium).lineLimit(1)
+                    Text(name).appFont(.row, .medium).lineLimit(1).truncationMode(.middle)
                     if !dir.isEmpty {
                         Text(dir).appFont(.label).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                     }
@@ -405,6 +516,7 @@ private struct MergeFileList: View {
                     Text("\(s.resolvedCount)/\(s.hunks.count)")
                         .appFont(.label, .semibold, design: .rounded)
                         .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
@@ -426,30 +538,75 @@ private struct MergeFileList: View {
 private struct MergeHeaderCards: View, Equatable {
     let header: MergeHeaderInfo?
     let fileLevelTitle: String?
+    let availableWidth: CGFloat
+
+    private var compactStrip: Bool { availableWidth < 640 }
+    private var compactCards: Bool { availableWidth < 880 }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            CommitCard(commit: header?.oursCommit, sha: header?.oursSHA, marker: "A")
-            middle.frame(maxWidth: .infinity)
-            CommitCard(commit: header?.theirsCommit, sha: header?.theirsSHA, marker: "B")
+        if compactStrip {
+            HStack(spacing: Spacing.m) {
+                compactBranchBadge(marker: "A", color: Palette.mergeOurs,
+                                   branch: header?.oursBranch ?? "HEAD", sha: header?.oursSHA)
+                Spacer(minLength: Spacing.xs)
+                VStack(spacing: 1) {
+                    Text(header?.inMerge == false ? "Operation Conflict" : "Merge Conflict")
+                        .appFont(.caption, .semibold)
+                        .foregroundStyle(Palette.warning)
+                        .lineLimit(1)
+                    if let title = fileLevelTitle {
+                        Text(title).appFont(.micro, .medium).foregroundStyle(Palette.conflict).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: Spacing.xs)
+                compactBranchBadge(marker: "B", color: Palette.mergeTheirs,
+                                   branch: header?.theirsBranch ?? "theirs", sha: header?.theirsSHA)
+            }
+            .padding(.horizontal, Spacing.l)
+            .padding(.vertical, Spacing.m)
+            .glassCard(cornerRadius: Radius.card)
+        } else {
+            HStack(alignment: .center, spacing: compactCards ? Spacing.m : Spacing.xl) {
+                CommitCard(commit: header?.oursCommit, sha: header?.oursSHA, marker: "A", compact: compactCards)
+                middle.frame(minWidth: 0, maxWidth: .infinity)
+                CommitCard(commit: header?.theirsCommit, sha: header?.theirsSHA, marker: "B", compact: compactCards)
+            }
         }
+    }
+
+    private func compactBranchBadge(marker: String, color: Color, branch: String, sha: String?) -> some View {
+        HStack(spacing: Spacing.s) {
+            SideMarker(label: marker, color: color)
+            Text(branch)
+                .appFont(.control, .semibold)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text(MergeHeaderInfo.shortSHA(sha))
+                .appFont(.micro, .medium, design: .monospaced)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Color.secondary.opacity(0.14), in: Capsule())
+        }
+        .frame(minWidth: 0)
     }
 
     private var middle: some View {
         VStack(spacing: 3) {
             Text(header?.inMerge == false ? "Conflict during Operation" : "Conflict during Merge")
-                .appFont(.subtitle, .semibold)
+                .appFont(compactCards ? .control : .subtitle, .semibold)
                 .foregroundStyle(Palette.warning)
+                .lineLimit(1)
             if let h = header {
-                Text("Merging branch \(h.theirsBranch) (\(MergeHeaderInfo.shortSHA(h.theirsSHA))) into branch \(h.oursBranch) (\(MergeHeaderInfo.shortSHA(h.oursSHA)))")
+                Text("Merging \(h.theirsBranch) (\(MergeHeaderInfo.shortSHA(h.theirsSHA))) into \(h.oursBranch) (\(MergeHeaderInfo.shortSHA(h.oursSHA)))")
                     .appFont(.detail).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).lineLimit(2)
             }
             if let title = fileLevelTitle {
-                Text(title).appFont(.caption, .medium).foregroundStyle(Palette.conflict)
+                Text(title).appFont(.caption, .medium).foregroundStyle(Palette.conflict).lineLimit(1)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 52)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: compactCards ? 44 : 52)
     }
 }
 
@@ -457,30 +614,38 @@ private struct CommitCard: View {
     let commit: Commit?
     let sha: String?
     let marker: String
+    var compact: Bool = false
 
     private var sideColor: Color { marker == "A" ? Palette.mergeOurs : Palette.mergeTheirs }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: compact ? Spacing.s : Spacing.l) {
             SideMarker(label: marker, color: sideColor)
-            AvatarView(name: commit?.authorName ?? "?", email: commit?.authorEmail ?? "", size: 30)
+            if !compact {
+                AvatarView(name: commit?.authorName ?? "?", email: commit?.authorEmail ?? "", size: 28)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(commit?.authorName ?? "—").appFont(.row, .bold).lineLimit(1)
                 Text(commit?.subject ?? (sha == nil ? "No commit" : "Loading…"))
                     .appFont(.detail).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer(minLength: 6)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 3) {
                 Text(MergeHeaderInfo.shortSHA(sha))
                     .appFont(.label, .medium, design: .monospaced)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(Color.secondary.opacity(0.15), in: Capsule())
-                Text(commit?.date.shortGraphDate ?? "")
-                    .appFont(.label).foregroundStyle(.secondary)
+                if !compact {
+                    Text(commit?.date.shortGraphDate ?? "")
+                        .appFont(.label).foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
+            .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, compact ? Spacing.m : Spacing.xl)
+        .padding(.vertical, compact ? Spacing.s : 9)
+        .frame(minWidth: 0, maxWidth: .infinity)
         .glassCard(cornerRadius: Radius.panel)
         .overlay(alignment: .leading) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)

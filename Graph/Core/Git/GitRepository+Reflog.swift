@@ -6,7 +6,7 @@ extension GitRepository {
         let out = try await raw([
             "log", "-g", "-n", String(limit), "--date=unix",
             "--format=%H\u{1f}%gd\u{1f}%gs\u{1f}%an\u{1f}%s\u{1f}%ct\u{1e}",
-            ref,
+            "--end-of-options", ref, "--",
         ], allowedExitCodes: [0, 128])
         return ReflogParser.parse(out, ref: ref)
     }
@@ -29,11 +29,14 @@ extension GitRepository {
 
     /// Restores a previously deleted branch pointing at `sha` (without checking it out).
     func restoreBranch(name: String, at sha: String) async throws {
-        _ = try await raw(["branch", name, sha])
+        _ = try await raw(["branch", "--end-of-options", name, sha])
     }
 
     /// Re-attaches a previously dropped stash commit SHA back onto `refs/stash`.
     func restoreDroppedStash(sha: String, message: String) async throws {
+        guard Self.isHexOID(sha) else {
+            throw GitError(command: "stash store", status: 1, stderr: "Invalid stash commit SHA: \(sha)")
+        }
         let label = message.trimmingCharacters(in: .whitespacesAndNewlines)
         var args = ["stash", "store"]
         if !label.isEmpty {

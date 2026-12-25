@@ -70,10 +70,14 @@ enum LineDiff {
             compare(x, aHi, y, bHi)
         }
 
+        /// Maximum Myers search depth before bailing out on pathological uncorrelated inputs (still yields a valid edit script).
+        private static let maxEditSteps = 4_000
+
         /// Finds a split point on an optimal path. Returns absolute coordinates.
         func bisect(_ aLo: Int, _ aHi: Int, _ bLo: Int, _ bHi: Int) -> (Int, Int)? {
             let n = aHi - aLo, m = bHi - bLo
             let maxD = (n + m + 1) / 2
+            let stepLimit = min(maxD, Self.maxEditSteps)
             let vOffset = maxD
             let vLength = 2 * maxD + 2
             var v1 = [Int](repeating: -1, count: vLength)
@@ -86,7 +90,8 @@ enum LineDiff {
 
             return a.withUnsafeBufferPointer { A in
                 b.withUnsafeBufferPointer { B in
-                    for d in 0..<maxD {
+                    for d in 0..<stepLimit {
+                        if (d & 127) == 0, Task.isCancelled { return nil }
                         var k1 = -d + k1start
                         while k1 <= d - k1end {
                             let k1o = vOffset + k1

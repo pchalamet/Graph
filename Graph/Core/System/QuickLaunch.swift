@@ -1,7 +1,5 @@
-import AppKit
 import Foundation
 import Observation
-import UniformTypeIdentifiers
 
 /// An installed or user-added application that can open a repository.
 struct QuickLaunchApp: Identifiable, Hashable, Sendable {
@@ -25,22 +23,6 @@ struct QuickLaunchApp: Identifiable, Hashable, Sendable {
         self.category = category
         self.isCustom = isCustom
     }
-
-    /// Returns a 16x16 copy of the application icon suitable for SwiftUI Menu and Toolbar items.
-    /// SwiftUI Menu on macOS renders `Image(nsImage:)` at `NSImage.size` rather than `.frame(...)`.
-    @MainActor
-    func menuIcon(size: CGFloat = 16) -> NSImage {
-        let key = "\(url.path)@\(Int(size))"
-        if let cached = Self.iconCache[key] { return cached }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
-        let copy = (icon.copy() as? NSImage) ?? icon
-        copy.size = NSSize(width: size, height: size)
-        Self.iconCache[key] = copy
-        return copy
-    }
-
-    /// The toolbar rebuilds its menu on every tab switch; `NSWorkspace.icon(forFile:)` hits the disk each time.
-    @MainActor private static var iconCache: [String: NSImage] = [:]
 
     static func displayName(for url: URL) -> String {
         if let bundle = Bundle(url: url) {
@@ -120,9 +102,26 @@ final class QuickLaunchStore {
         static let lastTargetID = "graph.quickLaunch.lastTargetID"
     }
 
+    private static let bundleResolverLock = NSLock()
+    private nonisolated(unsafe) static var registeredBundleResolver: @Sendable (String) -> URL? = { _ in nil }
+
+    /// Installs the UI-layer bundle resolver (e.g. `NSWorkspace.shared.urlForApplication(withBundleIdentifier:)`).
+    nonisolated static func registerBundleResolver(_ resolver: @escaping @Sendable (String) -> URL?) {
+        bundleResolverLock.lock()
+        registeredBundleResolver = resolver
+        bundleResolverLock.unlock()
+    }
+
+    nonisolated static func defaultResolveBundleID(_ bundleID: String) -> URL? {
+        bundleResolverLock.lock()
+        let resolver = registeredBundleResolver
+        bundleResolverLock.unlock()
+        return resolver(bundleID)
+    }
+
     private let defaults: UserDefaults
-    private let resolveBundleID: (String) -> URL?
-    private let fileExists: (String) -> Bool
+    private let resolveBundleID: @Sendable (String) -> URL?
+    private let fileExists: @Sendable (String) -> Bool
 
     private(set) var terminals: [QuickLaunchApp] = []
     private(set) var editors: [QuickLaunchApp] = []
@@ -136,8 +135,8 @@ final class QuickLaunchStore {
 
     init(
         defaults: UserDefaults = .standard,
-        resolveBundleID: @escaping (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) },
-        fileExists: @escaping (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+        resolveBundleID: @escaping @Sendable (String) -> URL? = QuickLaunchStore.defaultResolveBundleID,
+        fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) {
         self.defaults = defaults
         self.resolveBundleID = resolveBundleID
@@ -226,11 +225,13 @@ final class QuickLaunchStore {
     /// when the discovered list actually changed.
     func refreshInstalledAppsInBackground() async {
         let storedCustomPaths = defaults.stringArray(forKey: Keys.customAppPaths) ?? []
+        let resolver = resolveBundleID
+        let exists = fileExists
         let result = await Task.detached(priority: .utility) {
             Self.discoverApps(
                 storedCustomPaths: storedCustomPaths,
-                resolveBundleID: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) },
-                fileExists: { FileManager.default.fileExists(atPath: $0) }
+                resolveBundleID: resolver,
+                fileExists: exists
             )
         }.value
         guard !Task.isCancelled else { return }
@@ -369,38 +370,5 @@ final class QuickLaunchStore {
             preferredEditorPath = app.id
             defaults.set(app.id, forKey: Keys.preferredEditorPath)
         }
-    }
-
-    func openInFinder(_ repoURL: URL) {
-        noteLastTarget(nil)
-        NSWorkspace.shared.open(repoURL)
-    }
-
-    func open(_ repoURL: URL, with app: QuickLaunchApp) async throws {
-        noteLaunched(app)
-        noteLastTarget(app)
-        let config = NSWorkspace.OpenConfiguration()
-        try await NSWorkspace.shared.open([repoURL], withApplicationAt: app.url, configuration: config)
-    }
-
-    func chooseCustomApp(for repoName: String) -> URL? {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.applicationBundle]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Open"
-        panel.message = "Choose an application to open \(repoName)"
-        return panel.runModal() == .OK ? panel.url : nil
-    }
-
-    private func firstExistingBundleURL(for bundleIDs: [String]) -> URL? {
-        for bundleID in bundleIDs {
-            if let url = resolveBundleID(bundleID), fileExists(url.path) {
-                return url
-            }
-        }
-        return nil
     }
 }

@@ -242,4 +242,30 @@ final class QuickLaunchTests: XCTestCase {
         let url = URL(fileURLWithPath: "/Applications/My Custom Editor.app")
         XCTAssertEqual(QuickLaunchApp.displayName(for: url), "My Custom Editor")
     }
+
+    nonisolated func testCoreDirectoryContainsZeroUIFrameworkImports() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let coreRoot = repoRoot.appendingPathComponent("Graph/Core", isDirectory: true)
+        let forbidden: Set<String> = ["SwiftUI", "AppKit", "CoreText", "UniformTypeIdentifiers"]
+        let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: coreRoot, includingPropertiesForKeys: nil))
+        var violations: [String] = []
+
+        for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+            let contents = try String(contentsOf: fileURL, encoding: .utf8)
+            for (lineNumber, line) in contents.components(separatedBy: .newlines).enumerated() {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard trimmed.hasPrefix("import ") else { continue }
+                let module = trimmed.dropFirst("import ".count)
+                    .split(whereSeparator: { $0.isWhitespace || $0 == "." })
+                    .first
+                    .map(String.init) ?? ""
+                if forbidden.contains(module) {
+                    violations.append("\(fileURL.lastPathComponent):\(lineNumber + 1): \(trimmed)")
+                }
+            }
+        }
+        XCTAssertTrue(violations.isEmpty, "Core/ must remain free of UI framework imports: \(violations)")
+    }
 }

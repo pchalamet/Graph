@@ -206,4 +206,134 @@ final class PreferencesTests: XCTestCase {
         XCTAssertFalse(menloStyles.isEmpty)
         XCTAssertNotNil(CodeFontCatalog.resolveFont(family: "Menlo", styleName: "Regular", cssWeight: 400, size: 12.5))
     }
+
+    func testRowControlButtonAccessibilityUsesExplicitLabelOrTooltipNeverSymbolName() {
+        let font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        let iconOnly = RowControlButton(title: "", symbol: "xmark.circle.fill", font: font, color: .labelColor)
+        XCTAssertNotEqual(iconOnly.accessibilityLabel(), "xmark.circle.fill")
+
+        iconOnly.toolTip = "Clear Line Selection"
+        XCTAssertEqual(iconOnly.accessibilityLabel(), "Clear Line Selection")
+
+        iconOnly.setAccessibilityLabel("Stage file")
+        XCTAssertEqual(iconOnly.accessibilityLabel(), "Stage file")
+
+        let titled = RowControlButton(title: "Discard", symbol: "arrow.uturn.backward", font: font, color: .labelColor)
+        titled.toolTip = "Discard Hunk"
+        XCTAssertEqual(titled.accessibilityLabel(), "Discard")
+    }
+
+    func testAdaptiveGlassRimAndPaletteTokensAdaptToLightAndDarkAppearance() throws {
+        let aqua = try XCTUnwrap(NSAppearance(named: .aqua))
+        let darkAqua = try XCTUnwrap(NSAppearance(named: .darkAqua))
+
+        var lightBrightness: CGFloat = 1
+        aqua.performAsCurrentDrawingAppearance {
+            let rgb = Palette.glassRimNS.usingColorSpace(.sRGB)
+            lightBrightness = rgb?.brightnessComponent ?? 1
+        }
+
+        var darkBrightness: CGFloat = 0
+        darkAqua.performAsCurrentDrawingAppearance {
+            let rgb = Palette.glassRimNS.usingColorSpace(.sRGB)
+            darkBrightness = rgb?.brightnessComponent ?? 0
+        }
+
+        XCTAssertLessThan(lightBrightness, 0.2, "Light Mode fallback rim should be dark, not invisible white")
+        XCTAssertGreaterThan(darkBrightness, 0.8, "Dark Mode fallback rim should be specular white")
+        XCTAssertNotNil(Palette.findMatchNS.usingColorSpace(.sRGB))
+        XCTAssertNotNil(Palette.findCurrentMatchNS.usingColorSpace(.sRGB))
+    }
+
+    func testShortcutRecorderPublishesWindowChangesAsynchronously() async {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let recorder = ShortcutHostWindowReader.ReaderView(frame: .zero)
+        defer { recorder.onWindowChange = nil }
+        let attached = expectation(description: "Window binding updates after attachment")
+        var published = false
+        recorder.onWindowChange = { next in
+            published = true
+            XCTAssertTrue(next === window)
+            attached.fulfill()
+        }
+        window.contentView?.addSubview(recorder)
+        XCTAssertFalse(published, "Attaching a representable must not synchronously mutate SwiftUI state")
+        await fulfillment(of: [attached], timeout: 1)
+
+        let detached = expectation(description: "Window binding clears after detachment")
+        published = false
+        recorder.onWindowChange = { next in
+            published = true
+            XCTAssertNil(next)
+            detached.fulfill()
+        }
+        recorder.removeFromSuperview()
+        XCTAssertFalse(published, "Detaching must also defer the binding update")
+        await fulfillment(of: [detached], timeout: 1)
+    }
+
+    func testShortcutRecorderLeavesItsOwnClicksToTheButtonAndStopsMonitoringWhenDisabled() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let recorder = ShortcutHostWindowReader.ReaderView(frame: NSRect(x: 100, y: 80, width: 160, height: 30))
+        window.contentView?.addSubview(recorder)
+        var cancellations = 0
+        recorder.onClickOutside = { cancellations += 1 }
+        defer { recorder.setRecording(false) }
+        recorder.setRecording(true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        for type: NSEvent.EventType in [.leftMouseDown, .rightMouseDown] {
+            let event = try recorderMouseEvent(type, in: window, at: NSPoint(x: 150, y: 90))
+            NSApp.sendEvent(event)
+        }
+        XCTAssertEqual(cancellations, 0, "The button must retain its recording state until its own action toggles it off")
+
+        cancellations = 0
+        recorder.setRecording(false)
+        NSApp.sendEvent(try recorderMouseEvent(.leftMouseDown, in: window, at: NSPoint(x: 20, y: 20)))
+        XCTAssertEqual(cancellations, 0, "Stopping recording must remove the mouse monitor")
+    }
+
+    func testShortcutRecorderCancelsForOutsideClicksAndClicksInAnotherWindow() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let otherWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
+                                   styleMask: .borderless, backing: .buffered, defer: false)
+        let recorder = ShortcutHostWindowReader.ReaderView(frame: NSRect(x: 100, y: 80, width: 160, height: 30))
+        window.contentView?.addSubview(recorder)
+        var cancellations = 0
+        recorder.onClickOutside = { cancellations += 1 }
+        defer { recorder.setRecording(false) }
+        recorder.setRecording(true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        NSApp.sendEvent(try recorderMouseEvent(.leftMouseDown, in: window, at: NSPoint(x: 20, y: 20)))
+        XCTAssertEqual(cancellations, 1)
+        NSApp.sendEvent(try recorderMouseEvent(.rightMouseDown, in: otherWindow, at: NSPoint(x: 150, y: 90)))
+        XCTAssertEqual(cancellations, 2, "Coordinates inside the recorder in a different window still count as outside")
+    }
+
+    private func recorderMouseEvent(_ type: NSEvent.EventType, in window: NSWindow, at point: NSPoint) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
+    func testSettingsWindowControllerConfiguresFrameAutosaveName() {
+        let frameKey = "NSWindow Frame \(SettingsWindowController.frameAutosaveName)"
+        let previousSavedFrame = UserDefaults.standard.string(forKey: frameKey)
+        defer {
+            SettingsWindowController.shared.close()
+            if let previousSavedFrame {
+                UserDefaults.standard.set(previousSavedFrame, forKey: frameKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: frameKey)
+            }
+        }
+
+        SettingsWindowController.shared.show(pane: .general)
+        XCTAssertEqual(SettingsWindowController.shared.window?.frameAutosaveName, SettingsWindowController.frameAutosaveName)
+    }
 }

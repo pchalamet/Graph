@@ -248,22 +248,27 @@ struct SettingsView: View {
 /// and re-lays out every hosted view) and never runs SwiftUI text layout or re-tiles `NSToolbarView`.
 private struct SettingsPaneTitleView: View {
     let navigation: SettingsNavigationState
+    @Environment(\.appearance) private var appearance
 
     var body: some View {
-        SettingsPaneTitleLabel(title: navigation.selectedPane.title)
-            .frame(width: 160, height: 22)
-            .padding(.leading, 4)
-            .accessibilityLabel(navigation.selectedPane.title)
-            .accessibilityAddTraits(.isHeader)
+        SettingsPaneTitleLabel(
+            title: navigation.selectedPane.title,
+            fontSize: appearance.scaledSize(for: .heading)
+        )
+        .frame(minWidth: 160, maxWidth: 260, minHeight: 22, alignment: .leading)
+        .padding(.leading, Spacing.xs)
+        .accessibilityLabel(navigation.selectedPane.title)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
 private struct SettingsPaneTitleLabel: NSViewRepresentable {
     let title: String
+    let fontSize: CGFloat
 
     func makeNSView(context: Context) -> NSTextField {
         let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 15, weight: .semibold)
+        label.font = .systemFont(ofSize: fontSize, weight: .semibold)
         label.textColor = .labelColor
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
@@ -278,6 +283,9 @@ private struct SettingsPaneTitleLabel: NSViewRepresentable {
     func updateNSView(_ nsView: NSTextField, context: Context) {
         if nsView.stringValue != title {
             nsView.stringValue = title
+        }
+        if nsView.font?.pointSize != fontSize {
+            nsView.font = .systemFont(ofSize: fontSize, weight: .semibold)
         }
     }
 }
@@ -300,6 +308,7 @@ private struct SettingsHistoryButton: View {
         }
         .disabled(direction == .back ? !navigation.canGoBack : !navigation.canGoForward)
         .help(direction == .back ? "Back" : "Forward")
+        .accessibilityLabel(direction == .back ? "Back" : "Forward")
         .keyboardShortcut(direction == .back ? "[" : "]", modifiers: .command)
     }
 }

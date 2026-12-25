@@ -15,6 +15,7 @@ struct DiffWindow: View {
         self.request = request
         let repo = GitRepository(url: URL(fileURLWithPath: request.repoPath))
         _model = State(initialValue: DiffViewModel(repo: repo, source: request.source, showBlame: request.showBlame))
+        _showInspector = State(initialValue: !request.source.isObjectSnapshot)
     }
 
     var body: some View {
@@ -44,6 +45,7 @@ struct DiffWindow: View {
                         }
                         .pointingHandCursor()
                         .help("Show Blame Annotations (⌥⌘B)")
+                        .disabled(model.source.isObjectSnapshot)
                     }
                     Button { showInfo.toggle() } label: {
                         Label("Info", systemImage: "info.circle")
@@ -58,6 +60,7 @@ struct DiffWindow: View {
                     }
                     .pointingHandCursor()
                     .help(request.showCommitFiles ? "Show Changed Files (⇧⌘B)" : "Show File History (⇧⌘B)")
+                    .disabled(model.source.isObjectSnapshot)
                 }
             }
             .inspector(isPresented: $showInspector) {
@@ -65,7 +68,7 @@ struct DiffWindow: View {
                     if request.showCommitFiles {
                         CommitChangesPanel(model: model, focusFilterToken: focusFilterToken) { dismiss() }
                     } else {
-                        FileHistoryPanel(model: model, focusFilterToken: focusFilterToken) { dismiss() }
+                        FileHistoryPanel(model: model, focusFilterToken: focusFilterToken)
                     }
                 }
                 .inspectorColumnWidth(min: 260, ideal: 300, max: 440)
@@ -74,11 +77,11 @@ struct DiffWindow: View {
                 showCommitFiles: request.showCommitFiles,
                 currentMode: model.mode,
                 setMode: { model.mode = $0 },
-                toggleHistory: { showInspector.toggle() },
+                toggleHistory: { if !model.source.isObjectSnapshot { showInspector.toggle() } },
                 toggleInfo: { showInfo.toggle() },
-                toggleBlame: { model.showBlame.toggle() },
+                toggleBlame: { if !model.source.isObjectSnapshot { model.showBlame.toggle() } },
                 focusFind: { model.openFind() },
-                focusFilter: { showInspector = true; focusFilterToken += 1 }
+                focusFilter: { if !model.source.isObjectSnapshot { showInspector = true; focusFilterToken += 1 } }
             ))
             // Keep the window identity in sync when navigating the commit's files.
             .onChange(of: model.source) { _, source in
@@ -87,7 +90,17 @@ struct DiffWindow: View {
             }
             .onChange(of: request) { _, r in
                 model.setSource(r.source, repo: GitRepository(url: URL(fileURLWithPath: r.repoPath)))
+                if r.source.isObjectSnapshot { showInspector = false; model.showBlame = false }
                 if r.showBlame { model.showBlame = true }
+            }
+            .escapeToClose {
+                if showInfo {
+                    showInfo = false
+                } else if model.isFindPresented && !model.isShowingVisualOrBinary {
+                    model.closeFind()
+                } else {
+                    dismiss()
+                }
             }
     }
 }

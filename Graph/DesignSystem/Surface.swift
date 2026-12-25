@@ -11,7 +11,7 @@ extension View {
             self.glassEffect(interactive ? glass.interactive() : glass, in: .rect(cornerRadius: cornerRadius))
         } else {
             self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(.white.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Palette.glassRim))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
         }
     }
@@ -24,7 +24,7 @@ extension View {
             self.glassEffect(interactive ? glass.interactive() : glass, in: .capsule)
         } else {
             self.background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+                .overlay(Capsule().strokeBorder(Palette.glassRim))
         }
     }
 
@@ -36,7 +36,7 @@ extension View {
             self.glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius))
         } else {
             self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(.white.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Palette.glassRim))
         }
     }
 
@@ -66,7 +66,7 @@ extension View {
                 .glassEffectID(id, in: namespace)
         } else if isActive {
             self.background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+                .overlay(Capsule().strokeBorder(Palette.glassRim))
         } else {
             self
         }
@@ -171,9 +171,11 @@ private struct NSCursorHoverModifier: ViewModifier {
 /// and role intact.
 @available(macOS 26.0, *)
 struct GlassProminentButtonStyle: PrimitiveButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         Button(role: configuration.role, action: configuration.trigger) {
-            configuration.label.foregroundStyle(.white)
+            configuration.label.foregroundStyle(.white.opacity(isEnabled ? 1 : 0.45))
         }
         .buttonStyle(.glassProminent)
     }

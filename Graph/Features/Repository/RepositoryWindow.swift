@@ -238,6 +238,10 @@ struct RepositoryContentView: View {
                     .allowsHitTesting(false)
             }
         }
+        .transaction(value: inspectorStyle) {
+            $0.animation = nil
+            $0.disablesAnimations = true
+        }
         .onGeometryChange(for: Bool.self) { $0.size.width < Sizing.compactToolbarBelow } action: { compact in
             // Hop out of the layout pass before touching observable state.
             Task { @MainActor in
@@ -512,6 +516,12 @@ private struct RepositoryPrompts: View {
             }
             .sheet(item: $store.rebaseOntoRequest) { request in
                 RebaseOntoSheet(store: store, request: request)
+            }
+            .sheet(item: $store.mergePreviewRequest) { request in
+                MergePreviewView(store: store, request: request)
+            }
+            .sheet(item: $store.mergeReviewRequest) { request in
+                MergeReviewView(repo: store.repo, source: request.source)
             }
             .sheet(item: $store.interactiveRebaseRequest) { request in
                 InteractiveRebaseSheet(store: store, request: request)

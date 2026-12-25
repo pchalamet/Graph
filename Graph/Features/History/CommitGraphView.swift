@@ -702,6 +702,7 @@ struct CommitGraphView: View {
                 let sha = commit.id
                 run("Reverting…", success: "Reverted \(commit.shortID)") { try await $0.revert(sha) }
             },
+            onReviewMerge: { store.presentMergeReview(.commit($0.id)) },
             onReset: { commit, mode in
                 Task { await store.reset(to: commit.id, mode: mode) }
             },
@@ -851,6 +852,8 @@ struct CommitGraphView: View {
         case .merge:
             guard !ref.isCurrent else { return }
             Task { await store.merge(name) }
+        case .previewMerge:
+            store.presentMergePreview(source: ref.fullName)
         case .rebase:
             guard !ref.isCurrent else { return }
             Task { await store.rebase(onto: name) }

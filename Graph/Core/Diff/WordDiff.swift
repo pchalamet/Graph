@@ -29,11 +29,16 @@ enum WordDiff {
         return tokens
     }
 
-    /// Returns segments for the old and new line. When the lines share too little, returns `nil`
-    /// (the whole line is considered changed and no word emphasis is drawn).
+    /// Returns segments for the old and new line. When the lines share too little (or are too long for token-level LCS),
+    /// returns `nil` (the whole line is considered changed and no word emphasis is drawn).
+    static let maxLineUTF16Length = 2_000
+    static let maxTokenCount = 800
+
     static func compare(_ old: String, _ new: String, minimumSimilarity: Double = 0.3) -> (old: [DiffSegment], new: [DiffSegment])? {
         if old == new { return ([DiffSegment(text: old, emphasized: false)], [DiffSegment(text: new, emphasized: false)]) }
+        if old.utf16.count > maxLineUTF16Length || new.utf16.count > maxLineUTF16Length { return nil }
         let a = tokenize(old), b = tokenize(new)
+        if a.count > maxTokenCount || b.count > maxTokenCount { return nil }
         let ops = LineDiff.diff(a, b)
         var oldSegs: [DiffSegment] = [], newSegs: [DiffSegment] = []
         func push(_ segs: inout [DiffSegment], _ text: String, _ emph: Bool) {

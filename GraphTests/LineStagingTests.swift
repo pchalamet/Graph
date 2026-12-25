@@ -121,4 +121,34 @@ final class LineStagingTests: XCTestCase {
         let stagedText = try await t.repo.fileContents(path: "eof.txt", revision: ":")
         XCTAssertEqual(stagedText, "line1\nline2\n")
     }
+
+    func testStageTrailingLineWhenUnselectedDeletionHadNoNewlineAtEOF() async throws {
+        let t = try await TempRepo(initialFiles: ["eof.txt": "line1\nfoo"])
+        try t.write("eof.txt", "line1\nfoo\nbar\n")
+
+        let patch = try await t.repo.hunkDiff(path: "eof.txt", staged: false)
+        let hunk = try XCTUnwrap(patch.hunks.first)
+        let barIdx = try XCTUnwrap(hunk.lines.firstIndex(of: "+bar"))
+
+        // Selecting only `+bar` converts unselected `-foo` (which carried `\ No newline at end of file`) to context.
+        try await t.repo.applyLines(.stage, path: "eof.txt", hunk: hunk, selectedLines: IndexSet(integer: barIdx))
+
+        let stagedText = try await t.repo.fileContents(path: "eof.txt", revision: ":")
+        XCTAssertEqual(stagedText, "line1\nfoo\nbar\n")
+    }
+
+    func testPartialUnstageOnCQuotedFilename() async throws {
+        let t = try await TempRepo(initialFiles: ["base.txt": "ok\n"])
+        let weirdName = "dir/with\ttab.txt"
+        try t.write(weirdName, "alpha\nbeta\n")
+        try await t.repo.stage([weirdName])
+
+        let patch = try await t.repo.hunkDiff(path: weirdName, staged: true)
+        let hunk = try XCTUnwrap(patch.hunks.first)
+        let betaIdx = try XCTUnwrap(hunk.lines.firstIndex(of: "+beta"))
+
+        try await t.repo.applyLines(.unstage, path: weirdName, hunk: hunk, selectedLines: IndexSet(integer: betaIdx))
+        let stagedText = try await t.repo.fileContents(path: weirdName, revision: ":")
+        XCTAssertEqual(stagedText, "alpha\n")
+    }
 }

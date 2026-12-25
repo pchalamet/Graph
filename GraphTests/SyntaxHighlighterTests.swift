@@ -30,6 +30,24 @@ final class SyntaxHighlighterTests: XCTestCase {
         }
     }
 
+    func testSyntaxCacheEvictsLeastRecentlyUsedNotFIFO() {
+        let cache = SyntaxCache(capacity: 2)
+        let k1 = SyntaxCache.key(lines: ["let a = 1"], language: .swift)
+        let k2 = SyntaxCache.key(lines: ["let b = 2"], language: .swift)
+        let k3 = SyntaxCache.key(lines: ["let c = 3"], language: .swift)
+
+        cache.store([[SyntaxSpan(start: 0, length: 3, token: .keyword)]], for: k1)
+        cache.store([[SyntaxSpan(start: 0, length: 3, token: .keyword)]], for: k2)
+        // Touch k1 so k2 becomes least-recently-used.
+        XCTAssertNotNil(cache.entry(for: k1))
+        cache.store([[SyntaxSpan(start: 0, length: 3, token: .keyword)]], for: k3)
+
+        XCTAssertEqual(cache.count, 2)
+        XCTAssertNotNil(cache.entry(for: k1), "Recently accessed k1 must survive LRU eviction")
+        XCTAssertNil(cache.entry(for: k2), "Least recently used k2 must be evicted")
+        XCTAssertNotNil(cache.entry(for: k3))
+    }
+
     func testSwiftKeywordsStringsAndComments() throws {
         let t = try tokens(["import Foundation", "func greet() -> String { \"hi\" } // note"], .swift)
         XCTAssertTrue(t[0].contains { $0.0 == "import" && $0.1 == .keyword })

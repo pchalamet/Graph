@@ -4,6 +4,105 @@ private enum PaneSide { case ours, result, theirs }
 
 private let columnDividerColor = Color.primary.opacity(0.08)
 
+struct MergeRenderStyle: Equatable {
+    let codeFont: Font
+    let gutterFont: Font
+    let rowHeight: CGFloat
+    let tabWidth: Int
+    let letterSpacing: CGFloat
+    let colorScheme: ColorScheme
+    let appearance: AppearanceSnapshot
+    private let resolvedColors: [SyntaxToken: Color]
+
+    init(appearance: AppearanceSnapshot, colorScheme: ColorScheme) {
+        self.appearance = appearance
+        self.colorScheme = colorScheme
+        self.codeFont = appearance.swiftUICodeFont()
+        self.gutterFont = appearance.swiftUIGutterFont()
+        self.rowHeight = max(MergeMetrics.rowHeight, appearance.codeLineMetrics().rowHeight + 1)
+        self.tabWidth = appearance.codeTabWidth
+        self.letterSpacing = CGFloat(appearance.codeLetterSpacing)
+
+        let tokens: [SyntaxToken] = [
+            .keyword, .string, .comment, .number, .type, .function, .property, .constant,
+            .attribute, .tag, .variable, .parameter, .builtin, .escape, .regexp,
+            .heading, .link, .emphasis, .operator, .punctuation, .plain
+        ]
+        var colors: [SyntaxToken: Color] = [:]
+        let name: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
+        if let app = NSAppearance(named: name) {
+            app.performAsCurrentDrawingAppearance {
+                for token in tokens {
+                    if let ns = Palette.syntaxNSColor(token) {
+                        colors[token] = Color(nsColor: ns.usingColorSpace(.sRGB) ?? ns)
+                    }
+                }
+            }
+        } else {
+            for token in tokens {
+                if let ns = Palette.syntaxNSColor(token) {
+                    colors[token] = Color(nsColor: ns)
+                }
+            }
+        }
+        self.resolvedColors = colors
+    }
+
+    static func == (lhs: MergeRenderStyle, rhs: MergeRenderStyle) -> Bool {
+        lhs.appearance == rhs.appearance && lhs.colorScheme == rhs.colorScheme
+    }
+
+    func syntaxColor(for token: SyntaxToken) -> Color? {
+        resolvedColors[token]
+    }
+
+    func styledCode(text: String, spans: [SyntaxSpan]?) -> AttributedString {
+        let expanded: String
+        let mappedSpans: [SyntaxSpan]?
+        if text.contains("\t") {
+            let width = max(1, tabWidth)
+            expanded = text.replacingOccurrences(of: "\t", with: String(repeating: " ", count: width))
+            if let spans, !spans.isEmpty {
+                let extra = width - 1
+                var offsets = [Int](repeating: 0, count: text.utf16.count + 1)
+                var shift = 0
+                for (i, u) in text.utf16.enumerated() {
+                    offsets[i] = i + shift
+                    if u == 9 { shift += extra }
+                }
+                offsets[offsets.count - 1] = text.utf16.count + shift
+                mappedSpans = spans.compactMap { s in
+                    guard s.start >= 0, s.end < offsets.count else { return nil }
+                    let lo = offsets[s.start], hi = offsets[s.end]
+                    return hi > lo ? SyntaxSpan(start: lo, length: hi - lo, token: s.token) : nil
+                }
+            } else {
+                mappedSpans = nil
+            }
+        } else {
+            expanded = text
+            mappedSpans = spans
+        }
+
+        var attributed = AttributedString(expanded)
+        guard let mappedSpans, !mappedSpans.isEmpty else { return attributed }
+        let utf16 = expanded.utf16
+        let total = utf16.count
+        for span in mappedSpans {
+            let lo = max(0, span.start)
+            let hi = min(total, span.end)
+            guard lo < hi, let color = syntaxColor(for: span.token) else { continue }
+            let startUTF16 = utf16.index(utf16.startIndex, offsetBy: lo)
+            let endUTF16 = utf16.index(utf16.startIndex, offsetBy: hi)
+            guard let start = AttributedString.Index(startUTF16, within: attributed),
+                  let end = AttributedString.Index(endUTF16, within: attributed),
+                  start < end else { continue }
+            attributed[start..<end].foregroundColor = color
+        }
+        return attributed
+    }
+}
+
 // MARK: - Breadcrumbs
 
 struct MergeBreadcrumbs: View {
@@ -11,27 +110,35 @@ struct MergeBreadcrumbs: View {
     let colW: CGFloat
     let conn: CGFloat
 
+    private var showSideNote: Bool { colW >= 250 }
+
     var body: some View {
         let path = model.selectedPath ?? ""
         let crumbs = path.replacingOccurrences(of: "/", with: " › ")
+        let compactName = (path as NSString).lastPathComponent
+        let displayPath = colW < 185 ? compactName : crumbs
         HStack(spacing: 0) {
-            bar(marker: "A", color: Palette.mergeOurs, path: crumbs, note: "Version from \(model.header?.oursBranch ?? "ours")")
+            bar(marker: "A", color: Palette.mergeOurs, path: displayPath,
+                note: showSideNote ? "Version from \(model.header?.oursBranch ?? "ours")" : nil)
                 .frame(width: colW)
             connectorSpacer
             HStack(spacing: Spacing.s) {
                 Image(systemName: "arrow.triangle.merge").foregroundStyle(Palette.accent)
-                Text(crumbs).lineLimit(1).truncationMode(.head)
+                Text(displayPath).lineLimit(1).truncationMode(.head)
                 if model.isEditing { Text("Editing").appFont(.label, .semibold).foregroundStyle(Palette.warning) }
             }
             .appFont(.detail)
-            .padding(.horizontal, Spacing.l)
+            .padding(.horizontal, colW < 200 ? Spacing.s : Spacing.l)
             .frame(width: colW, height: 26, alignment: .leading)
+            .clipped()
             connectorSpacer
-            bar(marker: "B", color: Palette.mergeTheirs, path: crumbs, note: "Version from \(model.header?.theirsBranch ?? "theirs")")
+            bar(marker: "B", color: Palette.mergeTheirs, path: displayPath,
+                note: showSideNote ? "Version from \(model.header?.theirsBranch ?? "theirs")" : nil)
                 .frame(width: colW)
         }
-        .frame(height: 26)
+        .frame(width: colW * 3 + conn * 2, height: 26, alignment: .leading)
         .background(Palette.surface)
+        .clipped()
     }
 
     private var connectorSpacer: some View {
@@ -43,16 +150,19 @@ struct MergeBreadcrumbs: View {
         .frame(width: conn, height: 26)
     }
 
-    private func bar(marker: String, color: Color, path: String, note: String) -> some View {
+    private func bar(marker: String, color: Color, path: String, note: String?) -> some View {
         HStack(spacing: Spacing.s) {
             SideMarker(label: marker, color: color)
             Text(path).lineLimit(1).truncationMode(.head)
-            Text(note).foregroundStyle(.secondary).lineLimit(1)
+            if let note {
+                Text(note).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            }
             Spacer(minLength: 0)
         }
         .appFont(.detail)
-        .padding(.horizontal, Spacing.l)
+        .padding(.horizontal, colW < 200 ? Spacing.s : Spacing.l)
         .frame(height: 26)
+        .clipped()
     }
 }
 
@@ -62,19 +172,44 @@ struct MergeRowsScroll: View {
     let model: MergeResolverModel
     let colW: CGFloat
     let conn: CGFloat
+    @Environment(\.appearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let session = model.session
+        let style = MergeRenderStyle(appearance: appearance, colorScheme: colorScheme)
+        let currentHunk = model.currentHunk
+        let popoverHunk = model.popoverHunk
+        let oursBranch = model.header?.oursBranch
+        let theirsBranch = model.header?.theirsBranch
+        let fileLevel = session?.fileLevel != nil
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(model.layout.rows) { row in
-                        MergeRowView(model: model, row: row, colW: colW, conn: conn,
-                                     isCurrent: row.hunk != nil && row.hunk == model.currentHunk,
-                                     resolved: row.hunk.map { (session?.resolution($0) ?? .unresolved) != .unresolved } ?? false)
-                            .id(row.id)
+                        let hunk = row.hunk
+                        let res = hunk.map { session?.resolution($0) ?? .unresolved } ?? .unresolved
+                        let canBase = row.firstOfHunk && hunk.map { model.canTakeBase($0) } == true
+                        MergeRowView(
+                            model: model,
+                            row: row,
+                            colW: colW,
+                            conn: conn,
+                            isCurrent: hunk != nil && hunk == currentHunk,
+                            resolved: res != .unresolved,
+                            resolution: res,
+                            renderStyle: style,
+                            oursBranch: oursBranch,
+                            theirsBranch: theirsBranch,
+                            fileLevel: fileLevel,
+                            canTakeBase: canBase,
+                            isPopoverOpen: hunk != nil && popoverHunk == hunk
+                        )
+                        .equatable()
+                        .id(row.id)
                     }
                 }
+                .frame(width: colW * 3 + conn * 2, alignment: .leading)
             }
             .onChange(of: model.scrollToken) { _, _ in
                 withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(model.scrollRow, anchor: .top) }
@@ -86,24 +221,68 @@ struct MergeRowsScroll: View {
     }
 }
 
-struct MergeRowView: View {
+struct MergeRowView: View, Equatable {
     let model: MergeResolverModel
     let row: MergeRow
     let colW: CGFloat
     let conn: CGFloat
     let isCurrent: Bool
     let resolved: Bool
+    var resolution: ConflictResolution? = nil
+    var renderStyle: MergeRenderStyle? = nil
+    var oursBranch: String? = nil
+    var theirsBranch: String? = nil
+    var fileLevel: Bool? = nil
+    var canTakeBase: Bool? = nil
+    var isPopoverOpen: Bool = false
     @Environment(\.appearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
+
+    static func == (lhs: MergeRowView, rhs: MergeRowView) -> Bool {
+        lhs.row == rhs.row
+            && lhs.colW == rhs.colW
+            && lhs.conn == rhs.conn
+            && lhs.isCurrent == rhs.isCurrent
+            && lhs.resolved == rhs.resolved
+            && lhs.resolution == rhs.resolution
+            && lhs.renderStyle == rhs.renderStyle
+            && lhs.oursBranch == rhs.oursBranch
+            && lhs.theirsBranch == rhs.theirsBranch
+            && lhs.fileLevel == rhs.fileLevel
+            && lhs.canTakeBase == rhs.canTakeBase
+            && lhs.isPopoverOpen == rhs.isPopoverOpen
+    }
+
+    private var style: MergeRenderStyle {
+        renderStyle ?? MergeRenderStyle(appearance: appearance, colorScheme: colorScheme)
+    }
 
     private var inHunk: Bool { row.hunk != nil }
     private var dim: Double { inHunk && !isCurrent ? 0.72 : 1 }
     private var accentColor: Color { resolved ? Palette.addition : Palette.conflict }
-    private var rowHeight: CGFloat { max(MergeMetrics.rowHeight, appearance.codeLineMetrics().rowHeight + 1) }
+    private var rowHeight: CGFloat { style.rowHeight }
+    private var numberSlotWidth: CGFloat { colW < 210 ? 28 : MergeMetrics.numberWidth - 10 }
+    private var codeLeadingPad: CGFloat { colW < 210 ? 6 : 10 }
+
+    private var effectiveResolution: ConflictResolution {
+        resolution ?? row.hunk.flatMap { model.session?.resolution($0) } ?? .unresolved
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             if row.firstOfHunk, let h = row.hunk {
-                HunkHeaderBar(model: model, hunk: h, colW: colW, conn: conn, isCurrent: isCurrent, resolved: resolved)
+                HunkHeaderBar(
+                    model: model,
+                    hunk: h,
+                    colW: colW,
+                    conn: conn,
+                    isCurrent: isCurrent,
+                    resolved: resolved,
+                    resolution: effectiveResolution,
+                    fileLevel: fileLevel ?? (model.session?.fileLevel != nil),
+                    canTakeBase: canTakeBase ?? model.canTakeBase(h),
+                    theirsBranch: theirsBranch ?? model.header?.theirsBranch
+                )
             }
             HStack(spacing: 0) {
                 cell(row.a, side: .ours)
@@ -112,7 +291,7 @@ struct MergeRowView: View {
                 connector(leading: false)
                 cell(row.b, side: .theirs)
             }
-            .frame(height: rowHeight)
+            .frame(width: colW * 3 + conn * 2, height: rowHeight, alignment: .leading)
             .overlay(alignment: .bottom) {
                 if row.lastOfHunk {
                     Rectangle()
@@ -132,26 +311,41 @@ struct MergeRowView: View {
             markerCell(c)
         } else {
             let (bg, bar) = cellColors(c?.kind, side: side)
+            let s = style
             HStack(spacing: 0) {
                 Rectangle()
                     .fill(bar.opacity(dim))
                     .frame(width: 2.5)
                 Text(c?.number.flatMap { $0 > 0 ? String($0) : nil } ?? "")
-                    .font(appearance.swiftUIGutterFont()).foregroundStyle(.tertiary)
-                    .frame(width: MergeMetrics.numberWidth - 10, alignment: .trailing)
-                Text(appearance.expandTabs(c?.text ?? ""))
-                    .font(appearance.swiftUICodeFont())
-                    .tracking(appearance.codeLetterSpacing)
-                    .italic(c?.kind == .placeholder)
-                    .foregroundStyle(c?.kind == .placeholder ? AnyShapeStyle(.secondary)
-                                     : c?.kind == .marker ? AnyShapeStyle(Palette.conflict) : AnyShapeStyle(.primary))
-                    .lineLimit(1)
-                    .padding(.leading, 10)
+                    .font(s.gutterFont).foregroundStyle(.tertiary)
+                    .frame(width: numberSlotWidth, alignment: .trailing)
+                codeTextView(c, style: s)
+                    .padding(.leading, codeLeadingPad)
                 Spacer(minLength: 0)
             }
             .frame(width: colW, height: rowHeight, alignment: .leading)
             .background(bg.opacity(dim))
             .clipped()
+        }
+    }
+
+    @ViewBuilder
+    private func codeTextView(_ c: MergeCell?, style: MergeRenderStyle) -> some View {
+        if let c, c.kind != .placeholder, c.kind != .marker, let spans = c.syntax, !spans.isEmpty {
+            Text(style.styledCode(text: c.text, spans: spans))
+                .font(style.codeFont)
+                .tracking(style.letterSpacing)
+                .lineLimit(1)
+        } else {
+            let text = c?.text ?? ""
+            let expanded = text.contains("\t") ? style.appearance.expandTabs(text) : text
+            Text(expanded)
+                .font(style.codeFont)
+                .tracking(style.letterSpacing)
+                .italic(c?.kind == .placeholder)
+                .foregroundStyle(c?.kind == .placeholder ? AnyShapeStyle(.secondary)
+                                 : c?.kind == .marker ? AnyShapeStyle(Palette.conflict) : AnyShapeStyle(.primary))
+                .lineLimit(1)
         }
     }
 
@@ -169,8 +363,8 @@ struct MergeRowView: View {
             markerBanner(
                 tag: "A",
                 tagColor: Palette.mergeOurs,
-                title: "Current · \(c.text.isEmpty ? (model.header?.oursBranch ?? "HEAD") : c.text)",
-                rawMarker: "<<<<<<<",
+                title: "Current · \(c.text.isEmpty ? (oursBranch ?? model.header?.oursBranch ?? "HEAD") : c.text)",
+                rawMarker: colW >= 220 ? "<<<<<<<" : nil,
                 bg: Palette.mergeOursHeaderBG
             )
         case .markerBase:
@@ -178,7 +372,7 @@ struct MergeRowView: View {
                 tag: "BASE",
                 tagColor: .secondary,
                 title: c.text.isEmpty ? "Common ancestor" : c.text,
-                rawMarker: "|||||||",
+                rawMarker: colW >= 220 ? "|||||||" : nil,
                 bg: Color.secondary.opacity(0.14)
             )
         case .markerSeparator:
@@ -197,8 +391,8 @@ struct MergeRowView: View {
             markerBanner(
                 tag: "B",
                 tagColor: Palette.mergeTheirs,
-                title: "Incoming · \(c.text.isEmpty ? (model.header?.theirsBranch ?? "theirs") : c.text)",
-                rawMarker: ">>>>>>>",
+                title: "Incoming · \(c.text.isEmpty ? (theirsBranch ?? model.header?.theirsBranch ?? "theirs") : c.text)",
+                rawMarker: colW >= 220 ? ">>>>>>>" : nil,
                 bg: Palette.mergeTheirsHeaderBG
             )
         default:
@@ -206,7 +400,7 @@ struct MergeRowView: View {
         }
     }
 
-    private func markerBanner(tag: String, tagColor: Color, title: String, rawMarker: String, bg: Color) -> some View {
+    private func markerBanner(tag: String, tagColor: Color, title: String, rawMarker: String?, bg: Color) -> some View {
         HStack(spacing: Spacing.s) {
             Rectangle().fill(tagColor).frame(width: 2.5)
             Text(tag)
@@ -221,10 +415,12 @@ struct MergeRowView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: Spacing.xs)
-            Text(rawMarker)
-                .appFont(.nano, .medium, design: .monospaced)
-                .foregroundStyle(.tertiary)
-                .padding(.trailing, Spacing.m)
+            if let rawMarker {
+                Text(rawMarker)
+                    .appFont(.nano, .medium, design: .monospaced)
+                    .foregroundStyle(.tertiary)
+                    .padding(.trailing, Spacing.m)
+            }
         }
         .frame(width: colW, height: rowHeight, alignment: .leading)
         .background(bg.opacity(dim))
@@ -254,22 +450,19 @@ struct MergeRowView: View {
         }
     }
 
-    private var resolution: ConflictResolution {
-        row.hunk.flatMap { model.session?.resolution($0) } ?? .unresolved
-    }
-
     private func connector(leading: Bool) -> some View {
-        ZStack {
+        let currentRes = effectiveResolution
+        return ZStack {
             if inHunk {
                 Rectangle().fill(resolved ? Palette.resolvedBG : Palette.conflictBG)
                 if row.firstOfHunk, let h = row.hunk {
-                    HStack(spacing: 3) {
+                    HStack(spacing: conn < 40 ? 2 : 3) {
                         if leading {
                             HunkMarkerButton(model: model, hunk: h, resolved: resolved)
                             HunkActionButton(
                                 symbol: "arrow.right",
                                 help: "Take A (ours) for this conflict",
-                                active: resolution == .ours || resolution == .oursThenTheirs,
+                                active: currentRes == .ours || currentRes == .oursThenTheirs,
                                 tint: Palette.mergeOurs
                             ) {
                                 model.setCurrent(h); model.resolve(h, as: .ours)
@@ -278,7 +471,7 @@ struct MergeRowView: View {
                             HunkActionButton(
                                 symbol: "arrow.left",
                                 help: "Take B (theirs) for this conflict",
-                                active: resolution == .theirs || resolution == .theirsThenOurs,
+                                active: currentRes == .theirs || currentRes == .theirsThenOurs,
                                 tint: Palette.mergeTheirs
                             ) {
                                 model.setCurrent(h); model.resolve(h, as: .theirs)
@@ -311,16 +504,17 @@ private struct HunkHeaderBar: View {
     let conn: CGFloat
     let isCurrent: Bool
     let resolved: Bool
-
-    private var resolution: ConflictResolution {
-        model.session?.resolution(hunk) ?? .unresolved
-    }
+    let resolution: ConflictResolution
+    let fileLevel: Bool
+    let canTakeBase: Bool
+    let theirsBranch: String?
 
     private var hunkNumber: Int {
         (model.session?.hunks.firstIndex(where: { $0.id == hunk }) ?? hunk) + 1
     }
 
-    private var fileLevel: Bool { model.session?.fileLevel != nil }
+    private var compactPills: Bool { colW < 250 }
+    private var tightPills: Bool { colW < 195 }
 
     private var resolutionBadge: String? {
         switch resolution {
@@ -335,14 +529,16 @@ private struct HunkHeaderBar: View {
 
     var body: some View {
         let topBorder = isCurrent ? (resolved ? Palette.addition : Palette.conflict) : Color.primary.opacity(0.12)
+        let pad: CGFloat = tightPills ? Spacing.s : Spacing.l
         HStack(spacing: 0) {
             HStack(spacing: Spacing.s) {
                 Image(systemName: resolved ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .appFont(.label, .semibold)
                     .foregroundStyle(resolved ? Palette.addition : Palette.conflict)
-                Text("Conflict \(hunkNumber)")
+                Text(tightPills ? "#\(hunkNumber)" : "Conflict \(hunkNumber)")
                     .appFont(.label, .semibold)
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
                 if let badge = resolutionBadge {
                     Text(badge)
                         .appFont(.nano, .bold, design: .rounded)
@@ -352,40 +548,44 @@ private struct HunkHeaderBar: View {
                         .background(Palette.addition, in: Capsule())
                 }
                 Spacer(minLength: Spacing.xs)
-                HunkInlinePill(title: "Compare", symbol: "arrow.left.and.right", active: model.popoverHunk == hunk, tint: .secondary) {
+                HunkInlinePill(title: compactPills ? nil : "Compare", symbol: "arrow.left.and.right",
+                               active: model.popoverHunk == hunk, tint: .secondary) {
                     model.setCurrent(hunk)
                     model.popoverHunk = hunk
                 }
                 .help("Compare this conflict with the common ancestor")
             }
-            .padding(.horizontal, Spacing.l)
+            .padding(.horizontal, pad)
             .frame(width: colW, height: 26)
+            .clipped()
 
             connectorDivider
 
-            HStack(spacing: Spacing.xs) {
-                HunkInlinePill(title: "Take A", active: resolution == .ours, tint: Palette.mergeOurs) {
+            HStack(spacing: tightPills ? 3 : Spacing.xs) {
+                HunkInlinePill(title: compactPills ? "A" : "Take A", active: resolution == .ours, tint: Palette.mergeOurs) {
                     model.setCurrent(hunk)
                     model.resolve(hunk, as: .ours)
                 }
                 .help("Take A (ours) for this conflict")
 
-                HunkInlinePill(title: "Take B", active: resolution == .theirs, tint: Palette.mergeTheirs) {
+                HunkInlinePill(title: compactPills ? "B" : "Take B", active: resolution == .theirs, tint: Palette.mergeTheirs) {
                     model.setCurrent(hunk)
                     model.resolve(hunk, as: .theirs)
                 }
                 .help("Take B (theirs) for this conflict")
 
                 if !fileLevel {
-                    HunkInlinePill(title: "Both", active: resolution == .oursThenTheirs || resolution == .theirsThenOurs, tint: Palette.accent) {
+                    HunkInlinePill(title: compactPills ? "A+B" : "Both",
+                                   active: resolution == .oursThenTheirs || resolution == .theirsThenOurs, tint: Palette.accent) {
                         model.setCurrent(hunk)
                         model.resolve(hunk, as: .oursThenTheirs)
                     }
                     .help("Take A, then B for this conflict")
                 }
 
-                if model.canTakeBase(hunk) {
-                    HunkInlinePill(title: "Base", active: resolution == .base, tint: .secondary) {
+                if canTakeBase {
+                    HunkInlinePill(title: tightPills ? nil : "Base", symbol: tightPills ? "clock.arrow.circlepath" : nil,
+                                   active: resolution == .base, tint: .secondary) {
                         model.setCurrent(hunk)
                         model.resolve(hunk, as: .base)
                     }
@@ -401,13 +601,14 @@ private struct HunkHeaderBar: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, Spacing.l)
+            .padding(.horizontal, pad)
             .frame(width: colW, height: 26)
+            .clipped()
 
             connectorDivider
 
             HStack(spacing: Spacing.s) {
-                if let branch = model.header?.theirsBranch {
+                if let branch = theirsBranch {
                     Text(branch)
                         .appFont(.label)
                         .foregroundStyle(.secondary)
@@ -415,7 +616,7 @@ private struct HunkHeaderBar: View {
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 0)
-                if isCurrent {
+                if isCurrent && !compactPills {
                     Text("Focused")
                         .appFont(.nano, .semibold)
                         .foregroundStyle(resolved ? Palette.addition : Palette.conflict)
@@ -424,10 +625,11 @@ private struct HunkHeaderBar: View {
                         .background((resolved ? Palette.addition : Palette.conflict).opacity(0.14), in: Capsule())
                 }
             }
-            .padding(.horizontal, Spacing.l)
+            .padding(.horizontal, pad)
             .frame(width: colW, height: 26)
+            .clipped()
         }
-        .frame(height: 26)
+        .frame(width: colW * 3 + conn * 2, height: 26, alignment: .leading)
         .background(resolved ? Palette.resolvedBG : Palette.conflictBG)
         .overlay(alignment: .top) {
             Rectangle().fill(topBorder).frame(height: isCurrent ? 1.5 : 1)

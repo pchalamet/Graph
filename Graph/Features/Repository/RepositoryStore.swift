@@ -280,7 +280,7 @@ final class RepositoryStore {
     }
 
     var isBusy: Bool {
-        busyOperation != nil || !runningToolbarActions.isEmpty
+        busyOperation != nil || !runningToolbarActions.isEmpty || isApplyingMergePreview
     }
 
     private func beginToolbarAction(_ action: ToolbarAction) {
@@ -300,6 +300,9 @@ final class RepositoryStore {
     var diffRequest: DiffWindowRequest?
     /// Multi-file comparison window request (opened from history / sidebar).
     var compareRequest: CompareRequest?
+    var mergePreviewRequest: MergePreviewRequest?
+    var mergeReviewRequest: MergeReviewRequest?
+    var isApplyingMergePreview = false
 
     /// Checkout that failed because of local changes; drives the "Stash & Checkout" dialog.
     var pendingStashCheckout: CheckoutTarget?

@@ -21,16 +21,16 @@ struct AboutSettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(spacing: Spacing.huge) {
                 heroSection
                 attributionCard
                 updatesAndSupportCard
                 footerSection
             }
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 28)
-            .padding(.top, 12)
-            .padding(.bottom, 20)
+            .padding(.horizontal, Spacing.huge + Spacing.xl)
+            .padding(.top, Spacing.xl)
+            .padding(.bottom, Spacing.huge + Spacing.xs)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $showOpenSourceSheet) {
@@ -41,18 +41,18 @@ struct AboutSettingsView: View {
     // MARK: - Hero
 
     private var heroSection: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Spacing.m) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(width: 80, height: 80)
+                .frame(width: Sizing.aboutIconSize, height: Sizing.aboutIconSize)
                 .shadow(color: Color.black.opacity(0.16), radius: 12, x: 0, y: 5)
                 .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1)
                 .accessibilityHidden(true)
 
-            VStack(spacing: 2) {
+            VStack(spacing: Spacing.xxs) {
                 Text(verbatim: "Graph")
-                    .font(.system(size: 23, weight: .bold, design: .rounded))
+                    .appFont(.title, .bold, design: .rounded)
                     .foregroundStyle(.primary)
 
                 Text("The native, fast Git client for macOS.")
@@ -262,7 +262,7 @@ struct AboutSettingsView: View {
                 .appFont(.caption)
                 .foregroundStyle(.quaternary)
 
-            Link("Privacy", destination: URL(string: "https://atcharm.com/privacy")!)
+            Link("Privacy", destination: URL(string: "https://atcharm.com/graph/docs/privacy")!)
                 .appFont(.caption)
                 .foregroundStyle(.secondary)
                 .pointingHandCursor()
@@ -298,7 +298,7 @@ private struct AboutExternalLink: View {
                     .foregroundStyle(tint)
 
                 Image(systemName: "arrow.up.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .appFont(.micro, .semibold)
                     .foregroundStyle(tint.opacity(0.75))
             }
         }
@@ -446,6 +446,7 @@ private struct OpenSourceLicensesSheet: View {
 
             HStack {
                 Link("Project Website", destination: component.url)
+                    .glassButtonStyle()
                     .pointingHandCursor()
                 Spacer(minLength: Spacing.m)
                 Button("Done") { dismiss() }

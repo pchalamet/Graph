@@ -89,18 +89,42 @@ enum DiffSearch {
 
     private static func isWholeWord(in text: NSString, range: NSRange) -> Bool {
         if range.location > 0 {
-            let prev = text.character(at: range.location - 1)
-            if let scalar = UnicodeScalar(prev), wordCharacters.contains(scalar) {
+            if let scalar = scalarBefore(range.location, in: text), wordCharacters.contains(scalar) {
                 return false
             }
         }
         let end = range.location + range.length
         if end < text.length {
-            let next = text.character(at: end)
-            if let scalar = UnicodeScalar(next), wordCharacters.contains(scalar) {
+            if let scalar = scalarAt(end, in: text), wordCharacters.contains(scalar) {
                 return false
             }
         }
         return true
+    }
+
+    private static func scalarBefore(_ index: Int, in text: NSString) -> UnicodeScalar? {
+        guard index > 0, index <= text.length else { return nil }
+        let low = text.character(at: index - 1)
+        if (0xDC00...0xDFFF).contains(low), index >= 2 {
+            let high = text.character(at: index - 2)
+            if (0xD800...0xDBFF).contains(high) {
+                let cp = 0x10000 + ((UInt32(high - 0xD800) << 10) | UInt32(low - 0xDC00))
+                return UnicodeScalar(cp)
+            }
+        }
+        return UnicodeScalar(low)
+    }
+
+    private static func scalarAt(_ index: Int, in text: NSString) -> UnicodeScalar? {
+        guard index >= 0, index < text.length else { return nil }
+        let high = text.character(at: index)
+        if (0xD800...0xDBFF).contains(high), index + 1 < text.length {
+            let low = text.character(at: index + 1)
+            if (0xDC00...0xDFFF).contains(low) {
+                let cp = 0x10000 + ((UInt32(high - 0xD800) << 10) | UInt32(low - 0xDC00))
+                return UnicodeScalar(cp)
+            }
+        }
+        return UnicodeScalar(high)
     }
 }

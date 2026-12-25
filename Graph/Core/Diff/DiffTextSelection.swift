@@ -67,29 +67,70 @@ struct DiffTextSelection: Equatable, Sendable {
         return pieces.joined(separator: "\n")
     }
 
-    /// Computes a double-click word range (UTF-16 offsets) around `column` in `text`.
+    /// Computes a double-click word range (UTF-16 offsets) around `column` in `text`,
+    /// preserving UTF-16 surrogate pairs for non-BMP Unicode scalars (emoji, CJK Supplementary Planes).
     static func wordRange(at column: Int, in text: String) -> Range<Int> {
         let ns = text as NSString
         let len = ns.length
         guard len > 0 else { return 0..<0 }
-        let idx = min(max(0, column), len - 1)
-        let wordSet = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_"))
-        func isWord(_ i: Int) -> Bool {
-            guard let scalar = UnicodeScalar(ns.character(at: i)) else { return false }
-            return wordSet.contains(scalar)
+        var idx = min(max(0, column), len - 1)
+        // If `column` lands on a trailing low surrogate paired with a preceding high surrogate, snap to its start.
+        if idx > 0,
+           (0xDC00...0xDFFF).contains(ns.character(at: idx)),
+           (0xD800...0xDBFF).contains(ns.character(at: idx - 1)) {
+            idx -= 1
         }
-        let targetIsWord = isWord(idx)
+
+        let wordSet = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_"))
+        let ws = CharacterSet.whitespaces
+
+        func scalarForward(at i: Int) -> (scalar: UnicodeScalar, width: Int)? {
+            guard i >= 0, i < len else { return nil }
+            let u1 = ns.character(at: i)
+            if (0xD800...0xDBFF).contains(u1), i + 1 < len {
+                let u2 = ns.character(at: i + 1)
+                if (0xDC00...0xDFFF).contains(u2) {
+                    let cp = 0x10000 + ((UInt32(u1 - 0xD800) << 10) | UInt32(u2 - 0xDC00))
+                    if let s = UnicodeScalar(cp) { return (s, 2) }
+                }
+            }
+            if let s = UnicodeScalar(u1) { return (s, 1) }
+            return nil
+        }
+
+        func scalarBackward(before i: Int) -> (scalar: UnicodeScalar, width: Int)? {
+            guard i > 0, i <= len else { return nil }
+            let uLast = ns.character(at: i - 1)
+            if (0xDC00...0xDFFF).contains(uLast), i >= 2 {
+                let uHigh = ns.character(at: i - 2)
+                if (0xD800...0xDBFF).contains(uHigh) {
+                    let cp = 0x10000 + ((UInt32(uHigh - 0xD800) << 10) | UInt32(uLast - 0xDC00))
+                    if let s = UnicodeScalar(cp) { return (s, 2) }
+                }
+            }
+            if let s = UnicodeScalar(uLast) { return (s, 1) }
+            return nil
+        }
+
+        guard let current = scalarForward(at: idx) else {
+            return idx..<(min(len, idx + 1))
+        }
         var lo = idx
-        var hi = idx + 1
-        if targetIsWord {
-            while lo > 0 && isWord(lo - 1) { lo -= 1 }
-            while hi < len && isWord(hi) { hi += 1 }
-        } else {
-            let ws = CharacterSet.whitespaces
-            let isSpace = UnicodeScalar(ns.character(at: idx)).map { ws.contains($0) } ?? false
-            if isSpace {
-                while lo > 0, let s = UnicodeScalar(ns.character(at: lo - 1)), ws.contains(s) { lo -= 1 }
-                while hi < len, let s = UnicodeScalar(ns.character(at: hi)), ws.contains(s) { hi += 1 }
+        var hi = min(len, idx + current.width)
+
+        if wordSet.contains(current.scalar) {
+            while let prev = scalarBackward(before: lo), wordSet.contains(prev.scalar) {
+                lo -= prev.width
+            }
+            while let next = scalarForward(at: hi), wordSet.contains(next.scalar) {
+                hi += next.width
+            }
+        } else if ws.contains(current.scalar) {
+            while let prev = scalarBackward(before: lo), ws.contains(prev.scalar) {
+                lo -= prev.width
+            }
+            while let next = scalarForward(at: hi), ws.contains(next.scalar) {
+                hi += next.width
             }
         }
         return lo..<hi

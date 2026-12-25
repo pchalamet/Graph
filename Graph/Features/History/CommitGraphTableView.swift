@@ -151,7 +151,7 @@ struct CommitGraphTableSnapshot {
 }
 
 enum BranchBadgeAction {
-    case checkout, worktree, merge, rebase, compare, rename, push, delete
+    case checkout, worktree, merge, previewMerge, rebase, compare, rename, push, delete
 }
 
 struct CommitGraphTableActions {
@@ -168,6 +168,7 @@ struct CommitGraphTableActions {
     let onCreateTag: (String) -> Void
     let onCherryPick: (Commit) -> Void
     let onRevert: (Commit) -> Void
+    let onReviewMerge: (Commit) -> Void
     let onReset: (Commit, String) -> Void
     let onHardReset: (Commit) -> Void
     let onUndoLastCommit: () -> Void
@@ -204,6 +205,7 @@ struct CommitGraphTableActions {
         onCreateTag: @escaping (String) -> Void,
         onCherryPick: @escaping (Commit) -> Void,
         onRevert: @escaping (Commit) -> Void,
+        onReviewMerge: @escaping (Commit) -> Void = { _ in },
         onReset: @escaping (Commit, String) -> Void,
         onHardReset: @escaping (Commit) -> Void,
         onUndoLastCommit: @escaping () -> Void,
@@ -240,6 +242,7 @@ struct CommitGraphTableActions {
         self.onCreateTag = onCreateTag
         self.onCherryPick = onCherryPick
         self.onRevert = onRevert
+        self.onReviewMerge = onReviewMerge
         self.onReset = onReset
         self.onHardReset = onHardReset
         self.onUndoLastCommit = onUndoLastCommit
@@ -885,6 +888,7 @@ struct CommitGraphTableView: NSViewRepresentable {
                     add(worktreeTitle, symbol: "folder.badge.plus", action: .worktree)
                 }
                 add("Merge into Current", symbol: "arrow.triangle.merge", action: .merge)
+                add("Preview Merge into Current…", symbol: "eye", action: .previewMerge)
                 add("Rebase Current onto This", symbol: "arrow.up.arrow.down", action: .rebase)
                 if snapshot.headSHA != nil {
                     add("Compare with HEAD", symbol: "arrow.left.arrow.right", action: .compare)
@@ -928,6 +932,12 @@ struct CommitGraphTableView: NSViewRepresentable {
                 menu.addItem(.separator())
             }
 
+            if commit.parents.count == 2 {
+                menu.addItem(item("Review Merge Resolution…", symbol: "arrow.triangle.merge") { [weak self] in
+                    self?.actions.onReviewMerge(commit)
+                })
+                menu.addItem(.separator())
+            }
             menu.addItem(item("Checkout (Detached)…", symbol: "arrow.uturn.right") { [weak self] in
                 self?.actions.onCheckoutDetached(commit)
             })
@@ -2080,7 +2090,7 @@ enum CommitGraphRowRenderer {
         switch badge.kind {
         case .local, .head: laneColor
         case .remote: laneColor.withAlphaComponent(0.62)
-        case .tag: NSColor.systemYellow.withAlphaComponent(0.28)
+        case .tag: NSColor(Palette.tagTint)
         }
     }
 
@@ -2088,7 +2098,7 @@ enum CommitGraphRowRenderer {
         switch badge.kind {
         case .local, .head: NSColor.white.withAlphaComponent(0.18)
         case .remote: laneColor.withAlphaComponent(0.9)
-        case .tag: NSColor.systemYellow.withAlphaComponent(0.55)
+        case .tag: NSColor(Palette.tagBorder)
         }
     }
 

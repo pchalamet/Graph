@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Graph
 
@@ -864,4 +865,314 @@ final class TabDragTests: XCTestCase {
         XCTAssertEqual(farRight.target, 3)
         XCTAssertEqual(farRight.draggedOffset, 100)
     }
+}
+
+@MainActor
+final class SecondaryWindowEscapeTests: XCTestCase {
+    private func escapeEvent(in window: NSWindow) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
+        ))
+    }
+
+    private func pumpRunLoop(_ duration: TimeInterval = 0.04) {
+        RunLoop.main.run(until: Date().addingTimeInterval(duration))
+    }
+
+    private func host<V: View>(_ view: V, size: NSSize = NSSize(width: 800, height: 600)) -> (NSWindow, NSHostingView<V>) {
+        let hv = NSHostingView(rootView: view)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+        window.contentView = hv
+        window.makeKeyAndOrderFront(nil)
+        hv.layoutSubtreeIfNeeded()
+        pumpRunLoop()
+        return (window, hv)
+    }
+
+    private func firstDescendant<T: NSView>(of type: T.Type, in view: NSView?) -> T? {
+        guard let view else { return nil }
+        if let match = view as? T { return match }
+        for sub in view.subviews {
+            if let match = firstDescendant(of: type, in: sub) { return match }
+        }
+        return nil
+    }
+
+    func testEscapeToCloseFiresWithoutFocusedControl() throws {
+        var closed = false
+        let (window, _) = host(Text("Secondary").frame(width: 240, height: 120).escapeToClose { closed = true })
+        defer { window.close() }
+
+        window.makeFirstResponder(window)
+        window.sendEvent(try escapeEvent(in: window))
+        pumpRunLoop()
+
+        XCTAssertTrue(closed)
+    }
+
+    func testEscapeDismissesOpenPopoverBeforeClosing() throws {
+        struct PopoverHarness: View {
+            let onPopoverChange: (Bool) -> Void
+            let onClose: () -> Void
+            @State private var showInfo = false
+
+            var body: some View {
+                Text("Info")
+                    .onAppear { showInfo = true }
+                    .popover(isPresented: $showInfo) { Text("Details").padding() }
+                    .dismissesOnEscape($showInfo)
+                    .onChange(of: showInfo) { _, shown in onPopoverChange(shown) }
+                    .frame(width: 300, height: 200)
+                    .escapeToClose(onClose)
+            }
+        }
+
+        var popoverShown = false
+        var closed = false
+        let (window, _) = host(PopoverHarness(onPopoverChange: { popoverShown = $0 }, onClose: { closed = true }))
+        defer { window.close() }
+
+        pumpRunLoop(0.5)
+        XCTAssertTrue(popoverShown)
+
+        // The parent window can stay key while a popover without focusable content is open.
+        window.makeFirstResponder(window)
+        window.sendEvent(try escapeEvent(in: window))
+        pumpRunLoop(0.5)
+        XCTAssertFalse(popoverShown)
+        XCTAssertFalse(closed)
+
+        window.sendEvent(try escapeEvent(in: window))
+        pumpRunLoop()
+        XCTAssertTrue(closed)
+    }
+
+    func testDiffEscapeClearsTextSelectionThenFindBarThenCloses() throws {
+        let old = ["let a = 1", "let b = 2"]
+        let new = ["let a = 1", "let b = 3"]
+        let doc = DiffDocument.build(old: old, new: new, ops: LineDiff.diff(old, new), context: 2, minimumCollapse: 100)
+        let repo = GitRepository(url: URL(fileURLWithPath: "/tmp"))
+        let model = DiffViewModel(repo: repo, source: .workingTree(path: "a.swift"), hunkEditing: false)
+        model.isFindPresented = true
+
+        var closed = false
+        let snap = DiffTableSnapshot(document: doc, version: 1, mode: .sideBySide, expanded: [], wrap: false,
+                                     horizontalOffset: 0, currentChange: 0, scrollRequest: 0, hunkEntries: [:])
+        let root = VStack(spacing: 0) {
+            if model.isFindPresented { DiffFindBar(model: model) }
+            DiffTableView(snapshot: snap, model: model)
+        }
+        .escapeToClose {
+            if model.isFindPresented && !model.isShowingVisualOrBinary {
+                model.closeFind()
+            } else {
+                closed = true
+            }
+        }
+
+        let (window, hv) = host(root)
+        defer { window.close() }
+
+        let table = try XCTUnwrap(firstDescendant(of: DiffNSTableView.self, in: hv))
+        window.makeFirstResponder(table)
+        table.selectAll(nil)
+        XCTAssertNotNil(table.coordinator?.textSelection)
+
+        // 1st Escape clears active text selection without dismissing Find or closing the window.
+        window.sendEvent(try escapeEvent(in: window))
+        pumpRunLoop()
+        XCTAssertNil(table.coordinator?.textSelection)
+        XCTAssertTrue(model.isFindPresented)
+        XCTAssertFalse(closed)
+
+        // 2nd Escape dismisses the unfocused Find bar without closing the window.
+        window.sendEvent(try escapeEvent(in: window))
+        pumpRunLoop()
+        XCTAssertFalse(model.isFindPresented)
+        XCTAssertFalse(closed)
+
+        // 3rd Escape closes the window.
+        window.sendEvent(try escapeEvent(in: window))
+        pumpRunLoop()
+        XCTAssertTrue(closed)
+    }
+
+    func testFileHistoryFilterClearsBeforeDismissingFindBarOrClosing() throws {
+        let repo = GitRepository(url: URL(fileURLWithPath: "/tmp"))
+        let model = DiffViewModel(repo: repo, source: .workingTree(path: "a.swift"), hunkEditing: false)
+        model.isFindPresented = true
+
+        var closed = false
+        let root = FileHistoryPanel(model: model)
+            .frame(width: 300, height: 400)
+            .escapeToClose {
+                if model.isFindPresented && !model.isShowingVisualOrBinary {
+                    model.closeFind()
+                } else {
+                    closed = true
+                }
+            }
+
+        let (window, hv) = host(root, size: NSSize(width: 320, height: 420))
+        defer { window.close() }
+
+        let filterField = try XCTUnwrap(firstDescendant(of: NSTextField.self, in: hv))
+        window.makeFirstResponder(filterField)
+        let filterEditor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        filterEditor.insertText("fix", replacementRange: NSRange(location: NSNotFound, length: 0))
+        pumpRunLoop()
+        XCTAssertEqual(filterField.stringValue, "fix")
+
+        // 1st Escape clears non-empty filter text without dismissing Find or closing.
+        window.sendEvent(try escapeEvent(in: window))
+        pumpRunLoop()
+        XCTAssertEqual(filterField.stringValue, "")
+        XCTAssertTrue(model.isFindPresented)
+        XCTAssertFalse(closed)
+
+        // 2nd Escape on empty filter bubbles to dismiss Find bar first.
+        window.sendEvent(try escapeEvent(in: window))
+        pumpRunLoop()
+        XCTAssertFalse(model.isFindPresented)
+        XCTAssertFalse(closed)
+
+        // 3rd Escape closes the window.
+        window.sendEvent(try escapeEvent(in: window))
+        pumpRunLoop()
+        XCTAssertTrue(closed)
+    }
+
+    func testCompareFindBindingDismissesUnfocusedFindBeforeClosing() throws {
+        struct CompareEscapeHarness: View {
+            let repo: GitRepository
+            let onClose: () -> Void
+            @State private var findToken = 0
+            @State private var isFindPresented = false
+
+            var body: some View {
+                VStack(spacing: 0) {
+                    Button("Open Find") { findToken &+= 1 }
+                    DiffContentView(
+                        repo: repo,
+                        source: .workingTree(path: "a.swift"),
+                        findTriggerToken: findToken,
+                        isFindPresented: $isFindPresented
+                    )
+                }
+                .escapeToClose {
+                    if isFindPresented { isFindPresented = false }
+                    else { onClose() }
+                }
+            }
+        }
+
+        var closed = false
+        let repo = GitRepository(url: URL(fileURLWithPath: "/tmp"))
+        let (window, hv) = host(CompareEscapeHarness(repo: repo) { closed = true })
+        defer { window.close() }
+
+        let openFindButton = try XCTUnwrap(firstDescendant(of: NSButton.self, in: hv))
+        openFindButton.performClick(nil)
+        pumpRunLoop(0.08)
+
+        // Confirm DiffFindBar appeared (its TextField is in the view hierarchy), then blur focus.
+        XCTAssertNotNil(firstDescendant(of: NSTextField.self, in: hv))
+        window.makeFirstResponder(window)
+        pumpRunLoop()
+
+        // 1st Escape dismisses the unfocused Find bar without closing the window.
+        window.sendEvent(try escapeEvent(in: window))
+        pumpRunLoop(0.08)
+        XCTAssertFalse(closed)
+        XCTAssertNil(firstDescendant(of: NSTextField.self, in: hv))
+
+        // 2nd Escape closes the window.
+        window.sendEvent(try escapeEvent(in: window))
+        pumpRunLoop()
+        XCTAssertTrue(closed)
+    }
+
+    func testSettingsWindowEscapeClearsSearchThenClosesAndRespectsSheet() throws {
+        let controller = SettingsWindowController.shared
+        defer { controller.close(); pumpRunLoop() }
+
+        // 1. Escape with no focus closes Settings immediately.
+        controller.show()
+        pumpRunLoop(0.08)
+        let firstWindow = try XCTUnwrap(controller.window)
+        XCTAssertTrue(firstWindow.isVisible)
+        firstWindow.makeFirstResponder(firstWindow)
+        firstWindow.sendEvent(try escapeEvent(in: firstWindow))
+        pumpRunLoop(0.08)
+        XCTAssertFalse(firstWindow.isVisible)
+
+        // 2. Escape in non-empty Search clears query first; second Escape closes Settings.
+        controller.show()
+        pumpRunLoop(0.08)
+        let secondWindow = try XCTUnwrap(controller.window)
+        let searchField = try XCTUnwrap(firstDescendant(of: NSTextField.self, in: secondWindow.contentView))
+        secondWindow.makeFirstResponder(searchField)
+        let searchEditor = try XCTUnwrap(secondWindow.firstResponder as? NSTextView)
+        searchEditor.insertText("git", replacementRange: NSRange(location: NSNotFound, length: 0))
+        pumpRunLoop(0.06)
+        XCTAssertEqual(searchField.stringValue, "git")
+
+        secondWindow.sendEvent(try escapeEvent(in: secondWindow))
+        pumpRunLoop(0.06)
+        XCTAssertTrue(secondWindow.isVisible)
+        XCTAssertEqual(searchField.stringValue, "")
+
+        secondWindow.sendEvent(try escapeEvent(in: secondWindow))
+        pumpRunLoop(0.08)
+        XCTAssertFalse(secondWindow.isVisible)
+
+        // 3. Escape routed to Settings does not close it while a sheet is attached.
+        controller.show()
+        pumpRunLoop(0.08)
+        let thirdWindow = try XCTUnwrap(controller.window)
+        let sheet = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        sheet.isReleasedWhenClosed = false
+        thirdWindow.beginSheet(sheet)
+        pumpRunLoop(0.06)
+        XCTAssertNotNil(thirdWindow.attachedSheet)
+
+        thirdWindow.sendEvent(try escapeEvent(in: thirdWindow))
+        pumpRunLoop(0.06)
+        XCTAssertTrue(thirdWindow.isVisible)
+        thirdWindow.endSheet(sheet)
+        pumpRunLoop(0.06)
+    }
+
+    #if DEBUG
+    func testDesignSystemViewClosesOnEscapeDespiteEmbeddedSheetScaffolds() throws {
+        var closed = false
+        let (window, _) = host(
+            DesignSystemView(onClose: { closed = true })
+                .environment(\.appearance, AppearanceStore.shared.snapshot),
+            size: NSSize(width: 900, height: 700)
+        )
+        defer { window.close() }
+
+        window.makeFirstResponder(window)
+        window.sendEvent(try escapeEvent(in: window))
+        pumpRunLoop()
+
+        XCTAssertTrue(closed)
+    }
+    #endif
 }

@@ -48,8 +48,23 @@ final class GlassBackgroundView: NSView {
         } else {
             effect.layer?.cornerRadius = radius
             effect.layer?.cornerCurve = .continuous
-            effect.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
+            updateFallbackBorderColor()
         }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if #unavailable(macOS 26.0) {
+            updateFallbackBorderColor()
+        }
+    }
+
+    private func updateFallbackBorderColor() {
+        var resolved: CGColor = Palette.glassRimNS.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            resolved = Palette.glassRimNS.cgColor
+        }
+        effect.layer?.borderColor = resolved
     }
 }
 
@@ -60,6 +75,7 @@ final class RowControlButton: NSButton {
     var hoverColor: NSColor? { didSet { updateColors() } }
     private let titleFont: NSFont
     private let text: String
+    private var explicitAccessibilityLabel: String?
     private var hovering = false
     private var hoverArea: NSTrackingArea?
 
@@ -72,7 +88,7 @@ final class RowControlButton: NSButton {
         setButtonType(.momentaryChange)
         focusRingType = .none
         if let symbol {
-            image = NSImage(systemSymbolName: symbol, accessibilityDescription: title.isEmpty ? symbol : nil)?
+            image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: font.pointSize, weight: symbolWeight))
             imagePosition = title.isEmpty ? .imageOnly : .imageLeading
             imageHugsTitle = true
@@ -83,6 +99,22 @@ final class RowControlButton: NSButton {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func setAccessibilityLabel(_ accessibilityLabel: String?) {
+        explicitAccessibilityLabel = accessibilityLabel
+        super.setAccessibilityLabel(accessibilityLabel)
+    }
+
+    override func accessibilityLabel() -> String? {
+        if let explicit = explicitAccessibilityLabel, !explicit.isEmpty {
+            return explicit
+        }
+        if !text.isEmpty { return text }
+        if let tip = toolTip, !tip.isEmpty {
+            return tip
+        }
+        return super.accessibilityLabel()
+    }
 
     /// Forgets the hover state, for a button that moved to another row under a still pointer.
     func resetHover() {

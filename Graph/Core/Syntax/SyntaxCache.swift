@@ -18,7 +18,16 @@ final class SyntaxCache: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [Key: Entry] = [:]
     private var order: [Key] = []
-    private let capacity = 16
+    private let capacity: Int
+
+    init(capacity: Int = 32) {
+        self.capacity = max(1, capacity)
+    }
+
+    var count: Int {
+        lock.lock(); defer { lock.unlock() }
+        return entries.count
+    }
 
     static func key(lines: [String], language: SyntaxLanguage) -> Key {
         var hasher = Hasher()
@@ -28,12 +37,20 @@ final class SyntaxCache: @unchecked Sendable {
 
     func entry(for key: Key) -> Entry? {
         lock.lock(); defer { lock.unlock() }
-        return entries[key]
+        guard let hit = entries[key] else { return nil }
+        if order.last != key, let idx = order.firstIndex(of: key) {
+            order.remove(at: idx)
+            order.append(key)
+        }
+        return hit
     }
 
     func store(_ spans: [[SyntaxSpan]]?, for key: Key) {
         lock.lock(); defer { lock.unlock() }
-        if entries[key] == nil { order.append(key) }
+        if let idx = order.firstIndex(of: key) {
+            order.remove(at: idx)
+        }
+        order.append(key)
         entries[key] = Entry(spans: spans)
         while order.count > capacity { entries[order.removeFirst()] = nil }
     }

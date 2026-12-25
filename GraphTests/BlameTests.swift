@@ -72,6 +72,7 @@ final class BlameTests: XCTestCase {
 
         let c1 = doc.commit(forLine: 1)
         XCTAssertEqual(c1?.authorName, "Alice Smith")
+        XCTAssertEqual(c1?.compactAuthor, "Alice S.")
         XCTAssertEqual(c1?.authorEmail, "alice@example.com")
         XCTAssertEqual(c1?.summary, "Initial commit")
         XCTAssertTrue(c1?.isBoundary == true)
@@ -140,5 +141,26 @@ final class BlameTests: XCTestCase {
         let headDoc = try await repo.blame(path: "hello.txt", revision: "HEAD")
         XCTAssertEqual(headDoc.lineCount, 3)
         XCTAssertEqual(headDoc.commit(forLine: 3)?.summary, "Add third line")
+    }
+
+    func testPorcelainParserSupportsSHA256AndCQuotedFilenames() {
+        let sha256 = String(repeating: "e", count: 64)
+        let raw = """
+        \(sha256) 1 1 1
+        author SingleName
+        author-mail <s@example.com>
+        author-time 1700000000
+        summary SHA256 commit
+        previous \(String(repeating: "d", count: 64)) "dir/old\\tname.swift"
+        filename "dir/new\\"name.swift"
+        \tlet x = 1
+        """
+        let doc = BlameParser.parse(raw, path: "dir/new\"name.swift", revision: nil)
+        XCTAssertEqual(doc.lineCount, 1)
+        let commit = doc.commit(forLine: 1)
+        XCTAssertEqual(commit?.sha, sha256)
+        XCTAssertEqual(commit?.compactAuthor, "SingleName")
+        XCTAssertEqual(commit?.previousFilename, "dir/old\tname.swift")
+        XCTAssertEqual(doc.line(at: 1)?.filename, "dir/new\"name.swift")
     }
 }

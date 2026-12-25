@@ -1340,6 +1340,8 @@ private struct SidebarRowHost: View {
         }
         Button("Merge into Current") { actions.run("Merging…", "Merged \(name)") { try await $0.merge(name) } }
             .disabled(ref.isCurrent)
+        Button("Preview Merge into Current…") { store.presentMergePreview(source: ref.fullName) }
+            .disabled(ref.isCurrent)
         Button("Rebase Current onto This") { Task { await store.rebase(onto: name) } }
             .disabled(ref.isCurrent)
         Button("Rebase Current onto This (--onto)…") { store.presentRebaseOnto(newBase: name) }
@@ -1436,6 +1438,7 @@ private struct SidebarRowHost: View {
         Button("Checkout as Local Tracking Branch") { Task { await store.checkoutRemoteBranch(ref) } }
         Button("Review in New Worktree…") { store.reviewInNewWorktree(ref) }
         Button("Merge into Current") { actions.run("Merging…", "Merged \(name)") { try await $0.merge(name) } }
+        Button("Preview Merge into Current…") { store.presentMergePreview(source: ref.fullName) }
         Button("Rebase Current onto This") { Task { await store.rebase(onto: name) } }
         Button("Rebase Current onto This (--onto)…") { store.presentRebaseOnto(newBase: name) }
         if let current = store.status.branch ?? store.headSHA.map({ String($0.prefix(8)) }) {

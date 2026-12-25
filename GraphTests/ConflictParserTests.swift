@@ -176,4 +176,248 @@ final class ConflictParserTests: XCTestCase {
         XCTAssertTrue(status.conflicted.isEmpty)
         XCTAssertTrue(status.mergeInProgress)
     }
+
+    func testStrayOpeningMarkerBeforeHunkAndLiteralMarkerInsideOurs() {
+        // 1. Literal marker line before a real conflict hunk (text-only heuristic).
+        let beforeText = """
+        <<<<<<< example doc marker
+        func importantCode() -> Int { 42 }
+        <<<<<<< HEAD
+        let v = 1
+        =======
+        let v = 2
+        >>>>>>> feature
+        """
+        let parsedBefore = ConflictParser.parse(beforeText)
+        XCTAssertEqual(parsedBefore.hunks.count, 1)
+        XCTAssertEqual(parsedBefore.hunks[0].ours, ["let v = 1"])
+        XCTAssertEqual(parsedBefore.hunks[0].theirs, ["let v = 2"])
+        let expectedBeforeTheirs = """
+        <<<<<<< example doc marker
+        func importantCode() -> Int { 42 }
+        let v = 2
+        """
+        XCTAssertEqual(parsedBefore.compose([0: .theirs]), expectedBeforeTheirs)
+
+        // 2. Literal marker line beginning with `<<<<<<<` inside Ours (text-only heuristic).
+        let insideText = """
+        intro
+        <<<<<<< HEAD
+        docs explaining conflicts:
+        <<<<<<< literal example
+        =======
+        theirs docs
+        >>>>>>> feature
+        outro
+        """
+        let parsedInside = ConflictParser.parse(insideText)
+        XCTAssertEqual(parsedInside.hunks.count, 1)
+        XCTAssertEqual(parsedInside.hunks[0].ours, ["docs explaining conflicts:", "<<<<<<< literal example"])
+        XCTAssertEqual(parsedInside.hunks[0].theirs, ["theirs docs"])
+        let resolvedTheirs = parsedInside.compose([0: .theirs])
+        XCTAssertEqual(resolvedTheirs, "intro\ntheirs docs\noutro")
+        XCTAssertFalse(resolvedTheirs.contains("<<<<<<< HEAD"))
+        let resolvedOurs = parsedInside.compose([0: .ours])
+        XCTAssertEqual(resolvedOurs, "intro\ndocs explaining conflicts:\n<<<<<<< literal example\noutro")
+    }
+
+    func testMergeLoaderResolvesLiteralMarkersBeforeAndInsideHunkExactly() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("graph-literal-markers-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        _ = try git(["init", "-q", "-b", "main"], in: dir)
+        let baseDoc = """
+        <<<<<<< HEAD
+        pre-hunk doc note
+        target = base
+        """ + "\n"
+        try baseDoc.write(to: dir.appendingPathComponent("guide.md"), atomically: true, encoding: .utf8)
+        _ = try git(["add", "guide.md"], in: dir)
+        _ = try git(["commit", "-qm", "base"], in: dir)
+
+        let theirsDoc = """
+        <<<<<<< HEAD
+        pre-hunk doc note
+        target = theirs
+        """ + "\n"
+        _ = try git(["checkout", "-q", "-b", "topic"], in: dir)
+        try theirsDoc.write(to: dir.appendingPathComponent("guide.md"), atomically: true, encoding: .utf8)
+        _ = try git(["commit", "-qam", "topic"], in: dir)
+
+        let oursDoc = """
+        <<<<<<< HEAD
+        pre-hunk doc note
+        ours intro
+        <<<<<<< HEAD
+        ours example body
+        """ + "\n"
+        _ = try git(["checkout", "-q", "main"], in: dir)
+        try oursDoc.write(to: dir.appendingPathComponent("guide.md"), atomically: true, encoding: .utf8)
+        _ = try git(["commit", "-qam", "main"], in: dir)
+
+        let (code, _) = try git(["merge", "topic"], in: dir)
+        XCTAssertNotEqual(code, 0)
+
+        let repo = GitRepository(url: dir)
+        var session = try await MergeLoader.load(repo: repo, path: "guide.md")
+        XCTAssertEqual(session.hunks.count, 1)
+
+        // Choosing Theirs must match the exact Theirs side (pre-hunk literal marker preserved, real conflict marker gone).
+        session.resolutions[0] = .theirs
+        XCTAssertEqual(session.parsed.compose(session.resolutions), theirsDoc)
+
+        // Choosing Ours must match the exact Ours side.
+        session.resolutions[0] = .ours
+        XCTAssertEqual(session.parsed.compose(session.resolutions), oursDoc)
+
+        // Stage Theirs and verify disk matches Theirs verbatim.
+        session.resolutions[0] = .theirs
+        try await MergeLoader.finish(session, repo: repo)
+        let saved = try String(contentsOf: dir.appendingPathComponent("guide.md"), encoding: .utf8)
+        XCTAssertEqual(saved, theirsDoc)
+    }
+
+    func testMergeLoaderResolvesLiteralMarkersWithAutoMergedChangesElsewhere() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("graph-automerged-markers-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        _ = try git(["init", "-q", "-b", "main"], in: dir)
+        let baseDoc = """
+        header = base
+        ctx-1
+        ctx-2
+        <<<<<<< HEAD
+        pre-hunk doc note
+        target = base
+        ctx-3
+        ctx-4
+        footer = base
+        """ + "\n"
+        try baseDoc.write(to: dir.appendingPathComponent("guide.md"), atomically: true, encoding: .utf8)
+        _ = try git(["add", "guide.md"], in: dir)
+        _ = try git(["commit", "-qm", "base"], in: dir)
+
+        let theirsDoc = """
+        header = base
+        ctx-1
+        ctx-2
+        <<<<<<< HEAD
+        pre-hunk doc note
+        target = theirs
+        >>>>>>> example
+        ctx-3
+        ctx-4
+        footer = topic-auto-merged
+        """ + "\n"
+        _ = try git(["checkout", "-q", "-b", "topic"], in: dir)
+        try theirsDoc.write(to: dir.appendingPathComponent("guide.md"), atomically: true, encoding: .utf8)
+        _ = try git(["commit", "-qam", "topic"], in: dir)
+
+        let oursDoc = """
+        header = main-auto-merged
+        ctx-1
+        ctx-2
+        <<<<<<< HEAD
+        pre-hunk doc note
+        ours intro
+        <<<<<<< HEAD
+        ours example body
+        ctx-3
+        ctx-4
+        footer = base
+        """ + "\n"
+        _ = try git(["checkout", "-q", "main"], in: dir)
+        try oursDoc.write(to: dir.appendingPathComponent("guide.md"), atomically: true, encoding: .utf8)
+        _ = try git(["commit", "-qam", "main"], in: dir)
+
+        let (code, _) = try git(["merge", "topic"], in: dir)
+        XCTAssertNotEqual(code, 0)
+
+        let repo = GitRepository(url: dir)
+        var session = try await MergeLoader.load(repo: repo, path: "guide.md")
+        XCTAssertEqual(session.hunks.count, 1)
+
+        let expectedTheirs = """
+        header = main-auto-merged
+        ctx-1
+        ctx-2
+        <<<<<<< HEAD
+        pre-hunk doc note
+        target = theirs
+        >>>>>>> example
+        ctx-3
+        ctx-4
+        footer = topic-auto-merged
+        """ + "\n"
+        let expectedOurs = """
+        header = main-auto-merged
+        ctx-1
+        ctx-2
+        <<<<<<< HEAD
+        pre-hunk doc note
+        ours intro
+        <<<<<<< HEAD
+        ours example body
+        ctx-3
+        ctx-4
+        footer = topic-auto-merged
+        """ + "\n"
+
+        // Choosing Theirs must preserve both auto-merged edits and the pre-hunk literal marker,
+        // without leaving any real conflict marker or swallowing pre-hunk prose.
+        session.resolutions[0] = .theirs
+        XCTAssertEqual(session.parsed.compose(session.resolutions), expectedTheirs)
+
+        // Choosing Ours must preserve both auto-merged edits, the pre-hunk literal marker, and the in-hunk literal marker.
+        session.resolutions[0] = .ours
+        XCTAssertEqual(session.parsed.compose(session.resolutions), expectedOurs)
+
+        // Stage Theirs and verify disk matches verbatim with no remaining conflict.
+        session.resolutions[0] = .theirs
+        try await MergeLoader.finish(session, repo: repo)
+        let saved = try String(contentsOf: dir.appendingPathComponent("guide.md"), encoding: .utf8)
+        XCTAssertEqual(saved, expectedTheirs)
+        let status = try await repo.status()
+        XCTAssertTrue(status.conflicted.isEmpty)
+    }
+
+    func testNonUTF8ConflictPreservesLatin1BytesAndRebaseMergeHeads() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("graph-latin1-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        _ = try git(["init", "-q", "-b", "main"], in: dir)
+        // 0xE9 = 'é' in ISO-8859-1 (invalid standalone UTF-8 byte).
+        let baseBytes = Data([0x63, 0x61, 0x66, 0xE9, 0x0A, 0x76, 0x30, 0x0A])
+        try baseBytes.write(to: dir.appendingPathComponent("latin.txt"))
+        _ = try git(["add", "latin.txt"], in: dir)
+        _ = try git(["commit", "-qm", "base"], in: dir)
+
+        _ = try git(["checkout", "-q", "-b", "topic"], in: dir)
+        try Data([0x63, 0x61, 0x66, 0xE9, 0x0A, 0x76, 0x32, 0x0A]).write(to: dir.appendingPathComponent("latin.txt"))
+        _ = try git(["commit", "-qam", "topic"], in: dir)
+
+        _ = try git(["checkout", "-q", "main"], in: dir)
+        try Data([0x63, 0x61, 0x66, 0xE9, 0x0A, 0x76, 0x31, 0x0A]).write(to: dir.appendingPathComponent("latin.txt"))
+        _ = try git(["commit", "-qam", "main"], in: dir)
+
+        // Cherry-pick topic onto main so CHERRY_PICK_HEAD (not MERGE_HEAD) is active.
+        let (code, _) = try git(["cherry-pick", "topic"], in: dir)
+        XCTAssertNotEqual(code, 0)
+
+        let repo = GitRepository(url: dir)
+        let heads = try await repo.mergeHeads()
+        XCTAssertNotNil(heads.theirs, "mergeHeads() must resolve CHERRY_PICK_HEAD when MERGE_HEAD is absent")
+
+        var session = try await MergeLoader.load(repo: repo, path: "latin.txt")
+        XCTAssertEqual(session.textEncoding, .isoLatin1)
+        XCTAssertEqual(session.hunks.count, 1)
+        session.resolutions[0] = .theirs
+        try await MergeLoader.finish(session, repo: repo)
+
+        let savedBytes = try Data(contentsOf: dir.appendingPathComponent("latin.txt"))
+        XCTAssertEqual(savedBytes, Data([0x63, 0x61, 0x66, 0xE9, 0x0A, 0x76, 0x32, 0x0A]))
+    }
 }

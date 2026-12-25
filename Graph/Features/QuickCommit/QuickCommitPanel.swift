@@ -62,7 +62,7 @@ final class QuickCommitGlassContainer: NSView {
             effectView = glass
         } else {
             let material = NSVisualEffectView()
-            material.material = .hudWindow
+            material.material = .popover
             material.blendingMode = .behindWindow
             material.state = .active
             effectView = material

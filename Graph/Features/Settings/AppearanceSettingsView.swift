@@ -68,6 +68,7 @@ struct AppearanceSettingsView: View {
                     Text("A")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Slider(
                         value: Binding(
                             get: { snap.uiScale },
@@ -76,9 +77,11 @@ struct AppearanceSettingsView: View {
                         in: AppearanceSnapshot.uiScaleRange,
                         step: AppearanceSnapshot.uiScaleStep
                     )
+                    .accessibilityLabel("Content size")
                     Text("A")
                         .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
 
                 HStack(spacing: Spacing.s) {
@@ -93,7 +96,7 @@ struct AppearanceSettingsView: View {
                                     .foregroundStyle(selected ? Palette.accent : .secondary)
                                     .monospacedDigit()
                             }
-                            .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                            .appFont(.detail, selected ? .semibold : .regular)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 5)
                             .background(
@@ -156,7 +159,7 @@ struct AppearanceSettingsView: View {
                 // Header: Code font + active family name + Choose…
                 HStack(spacing: Spacing.m) {
                     Text("Code font")
-                        .font(.system(size: 13, weight: .medium))
+                        .appFont(.body, .medium)
                     Spacer(minLength: Spacing.m)
                     Text(snap.codeFontDisplayName)
                         .font(snap.swiftUICodeFont(size: 13))
@@ -187,6 +190,7 @@ struct AppearanceSettingsView: View {
                             }
                         )
                     }
+                    .dismissesOnEscape($showFontPicker)
                 }
 
                 Divider()
@@ -236,10 +240,10 @@ struct AppearanceSettingsView: View {
                 } label: {
                     HStack {
                         Text("Advanced font settings")
-                            .font(.system(size: 13))
+                            .appFont(.body)
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
+                            .appFont(.caption, .semibold)
                             .foregroundStyle(.secondary)
                             .rotationEffect(.degrees(showAdvancedFont ? 90 : 0))
                     }
@@ -290,7 +294,7 @@ struct AppearanceSettingsView: View {
                             Spacer(minLength: Spacing.m)
                             HStack(spacing: Spacing.s) {
                                 Text(formattedLetterSpacing(snap.codeLetterSpacing))
-                                    .font(.system(size: 12, design: .monospaced))
+                                    .appFont(.control, design: .monospaced)
                                     .monospacedDigit()
                                     .foregroundStyle(.secondary)
                                     .frame(minWidth: 50, alignment: .trailing)
@@ -340,7 +344,7 @@ struct AppearanceSettingsView: View {
         let styles = CodeFontCatalog.availableStyles(forFamily: snap.codeFontFamily)
         return VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Font style")
-                .font(.system(size: 11.5))
+                .appFont(.detail)
                 .foregroundStyle(.secondary)
             Menu {
                 ForEach(styles) { option in
@@ -358,15 +362,15 @@ struct AppearanceSettingsView: View {
             } label: {
                 HStack(spacing: Spacing.xs) {
                     Text(snap.codeFontStyle)
-                        .font(.system(size: 12))
+                        .appFont(.control)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .appFont(.micro, .semibold)
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, Spacing.m)
-                .frame(height: 26)
+                .frame(minHeight: 26)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)
@@ -382,15 +386,16 @@ struct AppearanceSettingsView: View {
     private var fontSizeColumn: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Font size")
-                .font(.system(size: 11.5))
+                .appFont(.detail)
                 .foregroundStyle(.secondary)
             HStack(spacing: Spacing.xs) {
                 HStack(spacing: 4) {
                     Text("AA")
-                        .font(.system(size: 10, weight: .medium))
+                        .appFont(.micro, .medium)
                         .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                     Text(AppearanceStore.formatPoints(snap.codeFontSize))
-                        .font(.system(size: 12, weight: .medium))
+                        .appFont(.control, .medium)
                         .monospacedDigit()
                         .frame(minWidth: 28, alignment: .trailing)
                     Stepper(
@@ -404,17 +409,18 @@ struct AppearanceSettingsView: View {
                     )
                     .labelsHidden()
                     .controlSize(.small)
+                    .accessibilityLabel("Code font size")
                 }
                 .padding(.leading, Spacing.s)
                 .padding(.trailing, 3)
-                .frame(height: 26)
+                .frame(minHeight: 26)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                 )
                 Text("pt")
-                    .font(.system(size: 11.5))
+                    .appFont(.detail)
                     .foregroundStyle(.secondary)
             }
         }
@@ -423,20 +429,20 @@ struct AppearanceSettingsView: View {
     private var fontWeightColumn: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Weight")
-                .font(.system(size: 11.5))
+                .appFont(.detail)
                 .foregroundStyle(.secondary)
             HStack(spacing: Spacing.s) {
                 Image(systemName: "text.alignleft")
-                    .font(.system(size: 10.5))
+                    .appFont(.label)
                     .foregroundStyle(.tertiary)
                 Text("\(snap.codeFontWeight)")
-                    .font(.system(size: 12))
+                    .appFont(.control)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, Spacing.m)
-            .frame(height: 26)
+            .frame(minHeight: 26)
             .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)
@@ -448,15 +454,15 @@ struct AppearanceSettingsView: View {
     private var lineHeightColumn: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Line height")
-                .font(.system(size: 11.5))
+                .appFont(.detail)
                 .foregroundStyle(.secondary)
             HStack(spacing: Spacing.xs) {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.up.and.down.text.horizontal")
-                        .font(.system(size: 10))
+                        .appFont(.micro)
                         .foregroundStyle(.tertiary)
                     Text(snap.codeLineHeightPercent > 0 ? "+\(snap.codeLineHeightPercent)" : "\(snap.codeLineHeightPercent)")
-                        .font(.system(size: 12, weight: .medium))
+                        .appFont(.control, .medium)
                         .monospacedDigit()
                         .frame(minWidth: 26, alignment: .trailing)
                     Stepper(
@@ -470,17 +476,18 @@ struct AppearanceSettingsView: View {
                     )
                     .labelsHidden()
                     .controlSize(.small)
+                    .accessibilityLabel("Code line height")
                 }
                 .padding(.leading, Spacing.s)
                 .padding(.trailing, 3)
-                .frame(height: 26)
+                .frame(minHeight: 26)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                 )
                 Text("%")
-                    .font(.system(size: 11.5))
+                    .appFont(.detail)
                     .foregroundStyle(.secondary)
             }
         }
@@ -547,20 +554,21 @@ private struct CodeFontPickerPopover: View {
         VStack(spacing: 0) {
             HStack(spacing: Spacing.s) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11.5))
+                    .appFont(.detail)
                     .foregroundStyle(.secondary)
                 TextField("Filter monospace fonts…", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
+                    .appFont(.row)
                 if !query.isEmpty {
                     Button {
                         query = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11.5))
+                            .appFont(.detail)
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Clear font filter")
                 }
             }
             .padding(.horizontal, Spacing.l)
@@ -590,7 +598,7 @@ private struct CodeFontPickerPopover: View {
 
                     if !matches("SF Mono") && recommendedInstalled.isEmpty && otherInstalled.isEmpty {
                         Text("No matching monospace fonts installed.")
-                            .font(.system(size: 12))
+                            .appFont(.control)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.vertical, Spacing.huge)
@@ -606,9 +614,8 @@ private struct CodeFontPickerPopover: View {
                 Button("System Font Panel…") {
                     onOpenSystemFontPanel()
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(Palette.accent)
+                .glassButtonStyle()
+                .controlSize(.small)
                 .pointingHandCursor()
                 Spacer()
             }
@@ -620,7 +627,7 @@ private struct CodeFontPickerPopover: View {
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 10.5, weight: .semibold))
+            .appFont(.label, .semibold)
             .foregroundStyle(.secondary)
             .padding(.horizontal, Spacing.m)
             .padding(.top, Spacing.m)
@@ -644,7 +651,7 @@ private struct CodeFontPickerPopover: View {
                 Spacer(minLength: Spacing.s)
                 if isSelected {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
+                        .appFont(.caption, .semibold)
                         .foregroundStyle(Palette.accent)
                 }
             }

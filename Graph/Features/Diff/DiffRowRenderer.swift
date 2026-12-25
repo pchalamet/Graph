@@ -152,8 +152,8 @@ struct DiffTextLayout {
         let font = self.font
         let x = origin.x + CGFloat(firstColumn) * charWidth
         let hasSearch = !searchRanges.isEmpty
-        let matchColor = hasSearch ? NSColor.systemYellow.withAlphaComponent(0.32) : nil
-        let activeMatchColor = hasSearch ? NSColor.systemOrange.withAlphaComponent(0.55) : nil
+        let matchColor = hasSearch ? Palette.findMatchNS : nil
+        let activeMatchColor = hasSearch ? Palette.findCurrentMatchNS : nil
         let selColor: NSColor? = selectionRange != nil
             ? (isSelectionFocused ? NSColor.selectedTextBackgroundColor : NSColor.unemphasizedSelectedTextBackgroundColor).withAlphaComponent(0.75)
             : nil

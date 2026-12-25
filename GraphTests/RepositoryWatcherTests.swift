@@ -139,4 +139,91 @@ final class RepositoryWatcherTests: XCTestCase {
         }
         XCTAssertNil(weakWatcher, "RepositoryWatcher must not leak its FSEventStream context or retain itself")
     }
+
+    func testClassifyIgnoresEphemeralBuildAndCacheDirectories() {
+        let scope = RepositoryWatcher.classify(
+            paths: [
+                "/tmp/repo/.build/arm64-apple-macosx/debug/App.o",
+                "/tmp/repo/DerivedData/Build/Products/Debug/Graph.app",
+                "/tmp/repo/web/node_modules/pkg/index.js",
+                "/tmp/repo/scripts/__pycache__/mod.cpython-312.pyc",
+                "/tmp/repo/.venv/lib/site.py",
+            ],
+            workingTree: "/tmp/repo",
+            gitDir: "/tmp/repo/.git",
+            commonDir: "/tmp/repo/.git"
+        )
+        XCTAssertNil(scope)
+
+        let sourceTarget = RepositoryWatcher.classify(
+            paths: ["/tmp/repo/src/target/Config.swift"],
+            workingTree: "/tmp/repo",
+            gitDir: "/tmp/repo/.git",
+            commonDir: "/tmp/repo/.git"
+        )
+        XCTAssertEqual(sourceTarget, .workingTree)
+
+        let fileNamedLikeCache = RepositoryWatcher.classify(
+            paths: ["/tmp/repo/node_modules"],
+            workingTree: "/tmp/repo",
+            gitDir: "/tmp/repo/.git",
+            commonDir: "/tmp/repo/.git"
+        )
+        XCTAssertEqual(fileNamedLikeCache, .workingTree)
+    }
+
+    func testClassifySubmoduleMetadataDistinguishesIndexObjectsAndRefs() {
+        let objectsOnly = RepositoryWatcher.classify(
+            paths: [
+                "/tmp/repo/.git/modules/deps/lib/objects/12/345678",
+                "/tmp/repo/.git/modules/deps/lib/logs/HEAD",
+            ],
+            workingTree: "/tmp/repo",
+            gitDir: "/tmp/repo/.git",
+            commonDir: "/tmp/repo/.git"
+        )
+        XCTAssertNil(objectsOnly)
+
+        let indexTouch = RepositoryWatcher.classify(
+            paths: ["/tmp/repo/.git/modules/deps/lib/index"],
+            workingTree: "/tmp/repo",
+            gitDir: "/tmp/repo/.git",
+            commonDir: "/tmp/repo/.git"
+        )
+        XCTAssertEqual(indexTouch, .workingTree)
+
+        let refTouch = RepositoryWatcher.classify(
+            paths: ["/tmp/repo/.git/modules/deps/lib/HEAD"],
+            workingTree: "/tmp/repo",
+            gitDir: "/tmp/repo/.git",
+            commonDir: "/tmp/repo/.git"
+        )
+        XCTAssertEqual(refTouch, .full)
+    }
+
+    func testDirtyRepoScannerReadsWorktreeGitdirIndexModificationDate() async throws {
+        let main = try await TempRepo(initialFiles: ["gone.txt": "bye\n", "stay.txt": "ok\n"])
+        let wtDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("graph-wt-dirty-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: wtDir) }
+        try await main.repo.addWorktree(
+            at: wtDir.path,
+            source: .newBranch(name: "wt-branch", start: "main", track: false)
+        )
+        let wtRepo = GitRepository(url: wtDir)
+
+        // Stage a deletion inside the linked worktree so the deleted file no longer exists on disk,
+        // leaving only `<worktree-gitdir>/index` to carry the latest modification timestamp.
+        try FileManager.default.removeItem(at: wtDir.appendingPathComponent("gone.txt"))
+        try await wtRepo.stage(["gone.txt"])
+
+        let dirs = try XCTUnwrap(GitRepository.fastGitDirectories(for: wtDir))
+        let wtIndex = dirs.gitDir.appendingPathComponent("index")
+        let expectedDate = Date(timeIntervalSince1970: 1_890_000_000)
+        try FileManager.default.setAttributes([.modificationDate: expectedDate], ofItemAtPath: wtIndex.path)
+
+        let summary = await DirtyRepoScanner.probe(url: wtDir)
+        XCTAssertEqual(summary?.stagedCount, 1)
+        XCTAssertEqual(summary?.lastModified.timeIntervalSince1970 ?? 0, expectedDate.timeIntervalSince1970, accuracy: 1.0)
+    }
 }

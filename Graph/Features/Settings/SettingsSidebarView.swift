@@ -53,12 +53,12 @@ struct SettingsSidebarView: View {
     private var searchField: some View {
         HStack(spacing: Spacing.s) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .medium))
+                .appFont(.control, .medium)
                 .foregroundStyle(.secondary)
 
             TextField("Search", text: $query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .appFont(.body)
                 .focused($isSearchFocused)
                 .onSubmit {
                     if let first = filteredPanes.first {
@@ -66,9 +66,10 @@ struct SettingsSidebarView: View {
                     }
                 }
                 .onMoveCommand(perform: moveSelection)
-                .onExitCommand {
-                    if query.isEmpty { SettingsWindowController.shared.close() }
-                    else { query = "" }
+                .onKeyPress(.escape) {
+                    guard !query.isEmpty else { return .ignored }
+                    query = ""
+                    return .handled
                 }
 
             if isSearching {
@@ -76,14 +77,15 @@ struct SettingsSidebarView: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
+                        .appFont(.control)
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, Spacing.l)
-        .frame(height: 30)
+        .frame(minHeight: 30)
         .background(Capsule().fill(Color.primary.opacity(0.06)))
         .overlay(Capsule().strokeBorder(Color.primary.opacity(isSearchFocused ? 0.12 : 0.04), lineWidth: 1))
     }
@@ -92,7 +94,7 @@ struct SettingsSidebarView: View {
     private var searchResultList: some View {
         if filteredPanes.isEmpty {
             Text("No matching settings")
-                .font(.system(size: 12))
+                .appFont(.control)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 24)
@@ -176,17 +178,17 @@ private struct SettingsSidebarProfileHeader: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: "Graph")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .appFont(.subtitle, .bold, design: .rounded)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(channel == .beta ? Color.orange : Color.green)
+                            .fill(channel == .beta ? Palette.warning : Palette.positive)
                             .frame(width: 6, height: 6)
 
                         Text(verbatim: "\(shortVersion) · \(channel.title)")
-                            .font(.system(size: 11.5))
+                            .appFont(.detail)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -195,7 +197,8 @@ private struct SettingsSidebarProfileHeader: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, Spacing.s)
-            .frame(height: Self.height)
+            .padding(.vertical, Spacing.xs)
+            .frame(minHeight: Self.height)
             .background(shape.fill(Color.primary.opacity(isSelected ? 0.10 : (isHovering ? 0.05 : 0))))
             .overlay(
                 shape
@@ -256,19 +259,22 @@ private struct SettingsSidebarRow: View {
                 // and never invalidates Text/ScrollView layout across the sidebar.
                 ZStack(alignment: .leading) {
                     Text(pane.title)
-                        .font(.system(size: 13, weight: .regular))
+                        .appFont(.body)
                         .opacity(isSelected ? 0 : 1)
+                        .accessibilityHidden(isSelected)
                     Text(pane.title)
-                        .font(.system(size: 13, weight: .medium))
+                        .appFont(.body, .medium)
                         .opacity(isSelected ? 1 : 0)
+                        .accessibilityHidden(!isSelected)
                 }
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 7)
+            .padding(.vertical, Spacing.xxs)
             .frame(maxWidth: .infinity)
-            .frame(height: Self.height)
+            .frame(minHeight: Self.height)
             .background(
                 shape
                     .fill(Color.primary)

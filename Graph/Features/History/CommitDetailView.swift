@@ -60,6 +60,11 @@ struct CommitDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 metadata
+                if commit.parents.count == 2 {
+                    Button("Review Merge Resolution…", systemImage: "arrow.triangle.merge") {
+                        store.presentMergeReview(.commit(commit.id))
+                    }.glassButtonStyle()
+                }
                 Divider()
                     .opacity(0.5)
                     .padding(.horizontal, 2)

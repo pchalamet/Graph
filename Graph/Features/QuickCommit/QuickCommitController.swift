@@ -11,6 +11,7 @@ final class QuickCommitController: NSObject, NSWindowDelegate {
     let model = QuickCommitModel()
 
     private(set) var isPresented = false
+    private(set) var isPanelKey = false
     private(set) var hotKeyRegistrationFailed = false
 
     @ObservationIgnored private let hotKeyMonitor = GlobalHotKeyMonitor()
@@ -148,6 +149,14 @@ final class QuickCommitController: NSObject, NSWindowDelegate {
     }
 
     // MARK: - NSWindowDelegate
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        isPanelKey = true
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        isPanelKey = false
+    }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         dismiss(restoreFocus: true)

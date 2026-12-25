@@ -46,6 +46,8 @@ final class QuickCommitModel {
     private(set) var isSplitting = false
     var errorMessage: String?
     var statusBanner: String?
+    var confirmForcePushAmend = false
+    var confirmUndoPublishedCommit = false
 
     @ObservationIgnored private var amendPrefilledMessage: String?
     @ObservationIgnored private var fullCommitMessageBackup: String?
@@ -179,6 +181,8 @@ final class QuickCommitModel {
         cancelPendingWork()
         errorMessage = nil
         statusBanner = nil
+        confirmForcePushAmend = false
+        confirmUndoPublishedCommit = false
         lastCandidateURLs = candidateURLs
 
         loadTask = Task { [weak self] in
@@ -684,6 +688,8 @@ final class QuickCommitModel {
         splitGroups = []
         activeSplitGroupID = nil
         fullCommitMessageBackup = nil
+        confirmForcePushAmend = false
+        confirmUndoPublishedCommit = false
     }
 
     // MARK: - Amend, Undo & Hunk Actions
@@ -726,19 +732,24 @@ final class QuickCommitModel {
     }
 
     @discardableResult
-    func undoLastCommit() async -> Bool {
+    func undoLastCommit(confirmedPublished: Bool = false) async -> Bool {
         guard let repo = activeRepo, canUndoLastCommit else { return false }
-        cancelGeneration()
-        errorMessage = nil
-        statusBanner = nil
-        lastActionWasCommit = false
+        // Keep a second Undo from checking the same HEAD while this check is suspended.
         isCommitting = true
         committingLabel = "Undoing…"
         defer {
             isCommitting = false
             committingLabel = ""
         }
-
+        if !confirmedPublished, (try? await repo.isHeadPublished()) == true {
+            confirmUndoPublishedCommit = true
+            return false
+        }
+        confirmUndoPublishedCommit = false
+        cancelGeneration()
+        errorMessage = nil
+        statusBanner = nil
+        lastActionWasCommit = false
         do {
             let restored = try await repo.undoLastCommit()
             if hasDraftText && combinedMessage != amendPrefilledMessage {
@@ -836,13 +847,8 @@ final class QuickCommitModel {
     // MARK: - Commit & Push
 
     @discardableResult
-    func commit(push: Bool = false) async -> Bool {
+    func commit(push: Bool = false, confirmedForcePush: Bool = false) async -> Bool {
         guard let repo = activeRepo, canCommit else { return false }
-
-        cancelGeneration()
-        errorMessage = nil
-        statusBanner = nil
-        lastActionWasCommit = false
         let isAmend = amend
         isCommitting = true
         committingLabel = isAmend ? "Amending…" : "Committing…"
@@ -850,7 +856,19 @@ final class QuickCommitModel {
             isCommitting = false
             committingLabel = ""
         }
+        if push && isAmend && !confirmedForcePush {
+            let published = (try? await repo.isHeadPublished()) == true
+            if published || status.upstream != nil {
+                confirmForcePushAmend = true
+                return false
+            }
+        }
+        confirmForcePushAmend = false
 
+        cancelGeneration()
+        errorMessage = nil
+        statusBanner = nil
+        lastActionWasCommit = false
         let message = combinedMessage
         let pathsToStage: [String]
         if stagingMode == .batch {
